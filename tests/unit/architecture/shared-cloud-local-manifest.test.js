@@ -15,9 +15,9 @@ const MANIFEST_PATH = join(process.cwd(), 'scripts', 'audit', 'full-lite-module-
 const VALID_CATEGORIES = ['shared', 'cloud', 'local', 'composition', 'tooling', 'mixed', 'unclassified'];
 
 describe('shared/cloud/local manifest drift protection', () => {
-  it('matches a freshly generated manifest byte-for-byte', () => {
+  it('matches a freshly generated manifest independent of checkout line endings', () => {
     const committed = readFileSync(MANIFEST_PATH, 'utf-8');
-    assert.equal(JSON.stringify(buildManifest(), null, 2) + '\n', committed);
+    assert.deepEqual(buildManifest(), JSON.parse(committed));
   });
 
   it('contains every production module once with a valid category', () => {

@@ -1057,12 +1057,12 @@ const semidex = createSemidexClient({
 await semidex.search({ collection: 'my-docs', query: 'x', retry: { attempts: 5 } });
 ```
 
-**`search()` and Ask are retried by DIFFERENT rules, because Ask is not
-idempotent.** A second Ask attempt re-runs retrieval *and* re-generates
+**`search()` and generation methods are retried by DIFFERENT rules, because
+generation is not idempotent.** A second Ask attempt re-runs retrieval *and* re-generates
 tokens, spending budget again — so the two rules resolve the same kind of
 failure differently on purpose:
 
-| | `search()` | `askV1()` / `askV2()` / `askText()` |
+| | `search()` | `askV1()` / `askV2()` / `askText()` / `askAgent()` / `agentStep()` |
 | --- | --- | --- |
 | HTTP `429`, `502`, `503`, `504` | Retried | Never retried, UNLESS the response body is a recognized Semidex JSON error that itself says `retryable: true` |
 | Network/connection error before any response | Retried | **Never retried** |
@@ -1083,7 +1083,7 @@ same thing as "the server hadn't started generating yet"** — it only marks
 the point where THIS client stops seeing "no bytes" and starts seeing
 bytes; it says nothing about server-side state before that.
 
-The one thing Ask *can* retry is narrower and different in kind: a
+The one thing Ask or Agent *can* retry is narrower and different in kind: a
 genuinely RECEIVED pre-stream JSON error body whose own payload explicitly
 says `retryable: true` — i.e. Semidex itself, having already confirmed it
 replied without ever opening a stream, vouching that trying again is safe.
@@ -1095,6 +1095,27 @@ no `retryable` field, does not qualify. This is a deliberate reversal of the
 storm) — for Ask, an explicit, received `retryable: true` is the ONLY signal
 strong enough to outweigh the non-idempotency risk, precisely because it
 proves a response actually arrived before any stream began.
+
+For Agent v3, a provider failure on the initial step can carry that safe
+pre-stream signal. A provider failure after submitting `toolResults` closes
+the continuation and is therefore returned with `retryable: false`.
+Guaranteed-no-work continuation failures such as `busy` remain retryable with
+the same `continuationId` and the same results; the application must never
+re-run its tool merely because a later model step failed.
+
+Gemini failures are classified internally from structured transport evidence,
+not error-message text. The strict `generation.provider_failed` audit event
+distinguishes `rate_or_quota_limited` (HTTP 429), `unavailable` (503),
+`timeout` (408/504 or a recognized transport timeout), and `other`, while the
+public API retains the compatible `provider_error` code. The event contains
+bounded status/timing/phase metadata only; it cannot contain prompts, tool
+payloads, provider bodies, error messages or credentials. Because the current
+Google SDK does not expose response headers on `ApiError`, `Retry-After` is
+forwarded only when the transport actually supplies it and is never guessed.
+
+The per-integration-key Semidex limiter is deliberately not presented as a
+Gemini free-tier limiter. Upstream quotas vary by project and model and can be
+RPM-, TPM- or daily-based; this release does not hard-code a guessed quota.
 
 The last row of the table is the most important one regardless of endpoint.
 Once the server has begun streaming a generation, no failure re-enters the

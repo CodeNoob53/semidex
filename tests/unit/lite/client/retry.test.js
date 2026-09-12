@@ -168,8 +168,10 @@ describe('isRetryablePreStreamAsk() — Ask is not idempotent, network failures 
   });
 
   it('retries a recognized Semidex Ask envelope whose payload explicitly says retryable:true, at ANY status', () => {
-    for (const status of [400, 401, 403, 404, 429, 500, 502, 503, 504]) {
-      assert.equal(isRetryablePreStreamAsk(err(status, 'x', { apiVersion: 'v2', retryable: true })), true, `status ${status} with a recognized envelope and explicit retryable:true must be retryable`);
+    for (const apiVersion of ['v1', 'v2', 'v3']) {
+      for (const status of [400, 401, 403, 404, 429, 500, 502, 503, 504]) {
+        assert.equal(isRetryablePreStreamAsk(err(status, 'x', { apiVersion, retryable: true })), true, `status ${status} with a recognized ${apiVersion} envelope and explicit retryable:true must be retryable`);
+      }
     }
   });
 

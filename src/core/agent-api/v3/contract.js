@@ -13,7 +13,7 @@
 // A stream ends in EXACTLY ONE of:
 //   done  { status: 'completed',       answer, ... }
 //   done  { status: 'requires_action', continuationId, toolCalls, ... }
-//   error { code, message, retryable }
+//   error { apiVersion: "v3", code, message, retryable }
 // Once streaming has begun, an error is a terminal `error` event — it NEVER
 // becomes a successful `done`. Only `done(requires_action)` carries tool
 // calls, and those are always fully verified (name in the allowlist,
@@ -207,10 +207,10 @@ function projectUsage(usage) {
   };
 }
 
-export function projectErrorPayload(code, message) {
-  return { code, message, retryable: isRetryableCode(code) };
+export function projectErrorPayload(code, message, retryable = isRetryableCode(code)) {
+  return { apiVersion: 'v3', code, message, retryable: Boolean(retryable) };
 }
 
-export function projectErrorResponseBody(code, message) {
-  return { error: { code, message, retryable: isRetryableCode(code) } };
+export function projectErrorResponseBody(code, message, retryable = isRetryableCode(code)) {
+  return { error: projectErrorPayload(code, message, retryable) };
 }

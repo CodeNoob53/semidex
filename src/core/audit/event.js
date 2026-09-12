@@ -37,6 +37,7 @@ export const AUDIT_EVENT_TYPE = Object.freeze({
   AUTH_RATE_LIMITED: 'auth.rate_limited',
   AUTHZ_COLLECTION_DENIED: 'authz.collection_denied',
   BUDGET_RESERVATION_DENIED: 'budget.reservation_denied',
+  GENERATION_PROVIDER_FAILED: 'generation.provider_failed',
   INDEX_ROOT_DENIED: 'index.root_denied',
   INDEX_JOB_STARTED: 'index.job_started',
   INDEX_JOB_CANCEL_REQUESTED: 'index.job_cancel_requested',
@@ -75,6 +76,9 @@ const isBoundedString = (max) => (v) => isNonEmptyString(v) && v.length <= max;
 const isNullableBoundedString = (max) => (v) => v === null || isBoundedString(max)(v);
 const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 const isNullableFiniteNumber = (v) => v === null || isFiniteNumber(v);
+const isNonNegativeFiniteNumber = (v) => isFiniteNumber(v) && v >= 0;
+const isPositiveFiniteNumber = (v) => isFiniteNumber(v) && v > 0;
+const isNullableHttpStatus = (v) => v === null || (Number.isInteger(v) && v >= 100 && v <= 599);
 const isEnum = (values) => (v) => typeof v === 'string' && values.has(v);
 const isNullableEnum = (values) => (v) => v === null || isEnum(values)(v);
 // Every setting key in core/settings/definitions.js is UPPER_SNAKE_CASE by
@@ -131,6 +135,9 @@ const JOB_KIND_VALIDATE = isEnum(new Set(['index', 'reindex']));
 // composition root wiring a test fake without a `mode`), never an
 // arbitrary caller-supplied string.
 const ROOT_MODE_VALIDATE = isNullableEnum(new Set(['allowed_root', 'local_unrestricted']));
+const PROVIDER_FAILURE_CATEGORY_VALIDATE = isEnum(new Set([
+  'rate_or_quota_limited', 'unavailable', 'timeout', 'other',
+]));
 
 // Per-type extra fields, ON TOP of the envelope above. Every field named
 // here is the complete allow-list for that event type — buildAuditEvent()
@@ -167,6 +174,18 @@ const EVENT_FIELD_SCHEMAS = {
     estimatedInputTokens: { required: true, validate: isFiniteNumber },
     maxOutputTokens: { required: true, validate: isFiniteNumber },
     retryAfterSeconds: { required: false, validate: isFiniteNumber },
+  },
+  [AUDIT_EVENT_TYPE.GENERATION_PROVIDER_FAILED]: {
+    provider: { required: true, validate: isEnum(new Set(['gemini'])) },
+    model: { required: true, validate: isBoundedString(128) },
+    category: { required: true, validate: PROVIDER_FAILURE_CATEGORY_VALIDATE },
+    phase: { required: true, validate: isEnum(new Set(['request', 'stream'])) },
+    requestKind: { required: true, validate: isEnum(new Set(['start', 'continue'])) },
+    upstreamStatus: { required: false, validate: isNullableHttpStatus },
+    durationMs: { required: true, validate: isNonNegativeFiniteNumber },
+    streamCommitted: { required: true, validate: (v) => typeof v === 'boolean' },
+    retryable: { required: true, validate: (v) => typeof v === 'boolean' },
+    retryAfterSeconds: { required: false, validate: isPositiveFiniteNumber },
   },
   [AUDIT_EVENT_TYPE.INDEX_ROOT_DENIED]: {
     pathHash: { required: true, validate: PATH_HASH_VALIDATE },

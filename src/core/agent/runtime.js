@@ -56,7 +56,7 @@ export class AgentRuntimeError extends Error {
   /**
    * @param {string} code
    * @param {string} message
-   * @param {{ retryable?: boolean, noWorkPerformed?: boolean }} [opts]
+   * @param {{ retryable?: boolean, noWorkPerformed?: boolean } & Object} [opts]
    *   `noWorkPerformed` marks a failure raised BEFORE the generation
    *   provider was ever invoked. It is the single fact `continue()` needs to
    *   decide whether the run's state is still trustworthy: if the model was
@@ -67,12 +67,18 @@ export class AgentRuntimeError extends Error {
    *   pre-provider check added later would be silently misclassified as a
    *   post-generation failure and would destroy a valid continuation.
    */
-  constructor(code, message, { retryable = false, noWorkPerformed = false } = {}) {
+  constructor(code, message, opts = {}) {
     super(message);
     this.name = 'AgentRuntimeError';
     this.code = code;
-    this.retryable = retryable;
-    this.noWorkPerformed = noWorkPerformed;
+    this.retryable = opts.retryable ?? false;
+    this.noWorkPerformed = opts.noWorkPerformed ?? false;
+    for (const field of [
+      'provider', 'providerFailureCategory', 'providerPhase', 'providerModel',
+      'upstreamStatus', 'retryAfterSeconds',
+    ]) {
+      if (Object.prototype.hasOwnProperty.call(opts, field)) this[field] = opts[field];
+    }
   }
 }
 
@@ -243,7 +249,15 @@ export function createAgentRuntime({ generationProvider, store, limits = {}, mak
       });
     } catch (err) {
       if (err instanceof AgentStepError) {
-        throw new AgentRuntimeError(err.code, err.message, { retryable: err.retryable });
+        throw new AgentRuntimeError(err.code, err.message, {
+          retryable: err.retryable,
+          provider: err.provider,
+          providerFailureCategory: err.providerFailureCategory,
+          providerPhase: err.providerPhase,
+          providerModel: err.providerModel,
+          upstreamStatus: err.upstreamStatus,
+          retryAfterSeconds: err.retryAfterSeconds,
+        });
       }
       throw err;
     } finally {

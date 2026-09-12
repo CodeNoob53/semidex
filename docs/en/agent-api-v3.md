@@ -112,7 +112,7 @@ success.
 - `done` — exactly one, either:
   - `{ status: "completed", answer, steps, usage }`
   - `{ status: "requires_action", continuationId, text, toolCalls, steps, usage }`
-- `error` — `{ code, message, retryable }`, terminal.
+- `error` — `{ apiVersion: "v3", code, message, retryable }`, terminal.
 
 `requires_action` carries `text`, never `answer`: the model text before a
 tool call is not a finished answer and must not be rendered as one.
@@ -191,7 +191,11 @@ dropped.
   ran, do **not** re-run the tool merely because Semidex was unreachable.
 
 There is no automatic retry after generation has begun, after a lost stream,
-or on an ambiguous timeout.
+or on an ambiguous timeout. With an opt-in Lite client retry policy, an agent
+**start** may be retried only when a received pre-stream Semidex JSON error
+explicitly carries `apiVersion: "v3"` and `retryable: true`. A provider failure
+while continuing closes the run and is projected as `retryable: false`;
+guaranteed-no-work continuation failures below remain safe to retry unchanged.
 
 **One generation at a time.** Agent mode contends on the same single-flight
 generation gate as Ask v1/v2, so a v3 model step and an Ask request never
@@ -256,6 +260,37 @@ Selected codes (full list in `src/core/agent-api/v3/contract.js`):
 | `run_token_ceiling_exceeded` | 422 | the run exhausted its aggregate token budget |
 | `busy` | 429 | another generation is running; agent mode shares one generation slot with Ask v1/v2 |
 | `key_budget_exceeded` | 429 | the key's token bucket is empty; the run is preserved, retry after `Retry-After` |
+| `provider_error` | 502 | Gemini rejected or could not complete the model step; see provider diagnostics below |
+
+### Gemini provider diagnostics
+
+Agent v3 keeps `provider_error` as its stable public wire code, but records a
+strict `generation.provider_failed` audit event for Gemini failures. The event
+contains only bounded diagnostics: provider/model, `request` or `stream`
+phase, request kind, upstream numeric status when present, elapsed time,
+whether the stream was committed, final retryability, and one fixed category:
+
+- `rate_or_quota_limited` for HTTP 429. A 429 alone cannot distinguish a
+  short RPM/TPM limit from an exhausted daily/project quota.
+- `unavailable` for HTTP 503.
+- `timeout` for HTTP 408/504 or a recognized transport timeout.
+- `other` when the upstream evidence is insufficient.
+
+Prompt text, tool arguments/results, provider response bodies, error messages,
+stacks, URLs and API keys are never accepted by this event schema. Unknown
+failures are not made retryable from message text. A known 429 or 503 may be
+retried only for an initial request before streaming; continuation and
+committed-stream safeguards still take precedence.
+
+If the transport exposes a valid `Retry-After` value, Semidex forwards it.
+The currently supported `@google/genai` SDK does not expose Gemini response
+headers on `ApiError`, so Semidex neither invents a delay nor scrapes one from
+the error message.
+
+The integration-key rate limiter is not a Gemini quota governor. Gemini quotas
+are provider/project/model specific and may include RPM, TPM and daily limits;
+Semidex does not hard-code a guessed free-tier quota. A provider-wide quota
+governor requires explicit operator-supplied limits and is outside this patch.
 
 ## Providers
 

@@ -10,6 +10,7 @@ import { createGeminiAgentStep, toGeminiTools, buildGeminiContents } from '../..
 import { AgentStepError } from '../../../../src/core/generation/agent-step.js';
 import { validateToolDefinitions } from '../../../../src/core/agent/tool-schema.js';
 import { createGeminiProvider } from '../../../../src/cloud/generation/gemini-provider.js';
+import { classifyGeminiAgentError, parseRetryAfterSeconds } from '../../../../src/cloud/generation/gemini-agent-error.js';
 
 const TOOLS = validateToolDefinitions([{
   name: 'lookup_items',
@@ -60,6 +61,33 @@ describe('toGeminiTools', () => {
     // `parameters` — the two are documented as mutually exclusive.
     assert.deepEqual(decl.parametersJsonSchema, TOOLS[0].inputSchema);
     assert.equal(decl.parameters, undefined);
+  });
+});
+
+describe('Gemini upstream error classification', () => {
+  test('distinguishes rate/quota pressure, unavailability and timeouts from numeric evidence', () => {
+    assert.deepEqual(classifyGeminiAgentError({ status: 429 }, { phase: 'request', model: 'm' }), {
+      provider: 'gemini', providerFailureCategory: 'rate_or_quota_limited', providerPhase: 'request',
+      providerModel: 'm', upstreamStatus: 429, retryable: true,
+    });
+    assert.equal(classifyGeminiAgentError({ status: 503 }, { phase: 'request', model: 'm' }).providerFailureCategory, 'unavailable');
+    assert.equal(classifyGeminiAgentError({ status: 504 }, { phase: 'stream', model: 'm' }).providerFailureCategory, 'timeout');
+    assert.equal(classifyGeminiAgentError({ code: 'ETIMEDOUT' }, { phase: 'request', model: 'm' }).providerFailureCategory, 'timeout');
+  });
+
+  test('does not infer retryability from an unknown error or free-text message', () => {
+    const result = classifyGeminiAgentError(new Error('429 quota exceeded'), { phase: 'request', model: 'm' });
+    assert.equal(result.providerFailureCategory, 'other');
+    assert.equal(result.retryable, false);
+    assert.equal(result.upstreamStatus, null);
+  });
+
+  test('parses only valid Retry-After seconds or dates', () => {
+    assert.equal(parseRetryAfterSeconds('7', 0), 7);
+    assert.equal(parseRetryAfterSeconds('Thu, 01 Jan 1970 00:00:09 GMT', 1_000), 8);
+    assert.equal(parseRetryAfterSeconds('-1', 0), null);
+    assert.equal(parseRetryAfterSeconds('not a delay', 0), null);
+    assert.equal(parseRetryAfterSeconds('9'.repeat(400), 0), null);
   });
 });
 
@@ -368,7 +396,7 @@ describe('agentStep() — never a silent success', () => {
     assert.equal(captured.request, undefined, 'no provider request may be issued for an already-aborted step');
   });
 
-  test('a provider construction failure is a typed provider_error with the API key redacted', async () => {
+  test('a provider construction failure is typed and never exposes the upstream message or API key', async () => {
     const step = makeStep({ chunks: [], throwOnCall: new Error('bad request with key test-key inside') });
     try {
       await step({ messages: [{ role: 'user', content: 'x' }], tools: TOOLS });
@@ -376,8 +404,29 @@ describe('agentStep() — never a silent success', () => {
     } catch (err) {
       assert.equal(err.code, 'provider_error');
       assert.ok(!err.message.includes('test-key'), 'the API key must never appear in an error message');
-      assert.match(err.message, /\[REDACTED\]/);
+      assert.ok(!err.message.includes('bad request'));
+      assert.equal(err.providerFailureCategory, 'other');
+      assert.equal(err.provider, 'gemini');
+      assert.equal(err.providerModel, 'gemini-test');
+      assert.equal(err.retryable, false);
     }
+  });
+
+  test('a 429 preserves safe diagnostics and an available Retry-After hint', async () => {
+    const upstream = Object.assign(new Error('secret provider body'), {
+      status: 429,
+      headers: new Headers({ 'Retry-After': '3' }),
+    });
+    const step = makeStep({ chunks: [], throwOnCall: upstream });
+    await assert.rejects(
+      () => step({ messages: [{ role: 'user', content: 'private prompt' }], tools: TOOLS }),
+      (err) => err.code === 'provider_error'
+        && err.providerFailureCategory === 'rate_or_quota_limited'
+        && err.upstreamStatus === 429
+        && err.retryAfterSeconds === 3
+        && err.retryable === true
+        && !err.message.includes('secret provider body'),
+    );
   });
 });
 

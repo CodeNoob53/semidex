@@ -13,7 +13,7 @@
     "composition": 12,
     "mixed": 3,
     "tooling": 62,
-    "cloud": 11,
+    "cloud": 12,
     "shared": 206,
     "local": 29
   },
@@ -297,6 +297,15 @@
       ]
     },
     {
+      "path": "src/cloud/generation/gemini-agent-error.js",
+      "declaredCategory": "cloud",
+      "category": "cloud",
+      "compositionEdition": null,
+      "fullReachable": true,
+      "liteReachable": true,
+      "directDependencies": []
+    },
+    {
       "path": "src/cloud/generation/gemini-agent-step.js",
       "declaredCategory": "cloud",
       "category": "cloud",
@@ -304,6 +313,7 @@
       "fullReachable": true,
       "liteReachable": true,
       "directDependencies": [
+        "src/cloud/generation/gemini-agent-error.js",
         "src/core/agent/tool-schema.js",
         "src/core/generation/agent-step.js"
       ]
@@ -372,6 +382,8 @@
         "src/core/agent-api/v3/contract.js",
         "src/core/agent-api/v3/request.js",
         "src/core/ask/budget-ledger.js",
+        "src/core/audit/event.js",
+        "src/core/audit/sink.js",
         "src/core/http/http.js",
         "src/core/http/route-audience.js",
         "src/core/http/sse.js",

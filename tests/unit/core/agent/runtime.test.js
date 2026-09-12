@@ -76,6 +76,27 @@ describe('capability gate', () => {
 });
 
 describe('start()', () => {
+  test('propagates only provider diagnostic metadata from a typed step failure', async () => {
+    const runtime = createAgentRuntime({
+      generationProvider: fakeProvider([new AgentStepError('provider_error', 'safe', {
+        retryable: true,
+        provider: 'gemini',
+        providerFailureCategory: 'unavailable',
+        providerPhase: 'request',
+        providerModel: 'gemini-test',
+        upstreamStatus: 503,
+        retryAfterSeconds: 2,
+      })]),
+    });
+    await assert.rejects(
+      () => runtime.start({ identity: 'k', input: 'hi', tools: TOOLS }),
+      (err) => err.code === 'provider_error'
+        && err.providerFailureCategory === 'unavailable'
+        && err.upstreamStatus === 503
+        && err.retryAfterSeconds === 2,
+    );
+  });
+
   test('a completed first step returns text and stores NO run', async () => {
     const runtime = createAgentRuntime({ generationProvider: fakeProvider([{ status: 'completed', text: 'done' }]) });
     const result = await runtime.start({ identity: 'k', input: 'hi', tools: TOOLS });

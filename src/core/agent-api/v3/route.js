@@ -27,10 +27,12 @@ import { startSse, writeSseEvent, waitForDrain } from '../../http/sse.js';
 import { sanitiseErrorMessage } from '../../../shared/core/doctor-checks.js';
 import { AUDIENCE, OPERATION, COST_CLASS, COLLECTION_SOURCE } from '../../http/route-audience.js';
 import { createAskRequestBudget } from '../../ask/budget-ledger.js';
+import { AUDIT_EVENT_TYPE } from '../../audit/event.js';
+import { recordAuditEvent } from '../../audit/sink.js';
 import { parseAgentRequestV3 } from './request.js';
 import {
   AGENT_PATH, SSE_EVENTS, AGENT_STATUS, ERROR_CODES,
-  statusForCode, projectAnswerDeltaEvent, projectDoneEvent, projectErrorPayload, projectErrorResponseBody,
+  statusForCode, isRetryableCode, projectAnswerDeltaEvent, projectDoneEvent, projectErrorPayload, projectErrorResponseBody,
 } from './contract.js';
 
 export { AGENT_PATH };
@@ -68,8 +70,10 @@ export function registerAgentRoutesV3(router, { agentRuntime, budgetTracker, set
   }
 
   router.post(AGENT_PATH, async ({ req, res, auth }) => {
+    const startedAt = Date.now();
     let streamed = false;
     let continuationId = null;
+    let requestKind = null;
     const identity = runIdentity(auth);
 
     // Declared here so the abort handler can free a pending run: a client
@@ -80,6 +84,7 @@ export function registerAgentRoutesV3(router, { agentRuntime, budgetTracker, set
       let request;
       try {
         request = parseAgentRequestV3(await readJsonBody(req));
+        requestKind = request.kind;
       } catch (err) {
         if (err instanceof HttpError) {
           sendJson(res, err.statusCode, projectErrorResponseBody(err.code, safeMessage(err.message)));
@@ -157,18 +162,54 @@ export function registerAgentRoutesV3(router, { agentRuntime, budgetTracker, set
         agentRuntime.close({ identity, continuationId });
       }
 
+      // Retry advice is true only when the caller can repeat this exact HTTP
+      // request safely. Once SSE started it is never safe; a continuation is
+      // safe only for a runtime-guaranteed no-work refusal.
+      const retryableByCause = typeof err?.retryable === 'boolean'
+        ? err.retryable
+        : isRetryableCode(code);
+      const retryable = !controller.signal.aborted
+        && !streamed
+        && retryableByCause
+        && (requestKind !== 'continue' || err?.noWorkPerformed === true);
+      if (err?.providerFailureCategory && requestKind) {
+        recordAuditEvent(auth?.auditSink, AUDIT_EVENT_TYPE.GENERATION_PROVIDER_FAILED, {
+          outcome: 'failed',
+          requestId: auth?.requestId ?? null,
+          route: { method: 'POST', path: AGENT_PATH },
+          audience: AUDIENCE.INTEGRATION,
+          operation: OPERATION.AGENT,
+          reason: err.providerFailureCategory,
+          provider: err.provider,
+          model: err.providerModel,
+          category: err.providerFailureCategory,
+          phase: err.providerPhase,
+          requestKind,
+          upstreamStatus: err.upstreamStatus ?? null,
+          durationMs: Math.max(0, Date.now() - startedAt),
+          streamCommitted: streamed,
+          retryable,
+          ...(Number.isFinite(err?.retryAfterSeconds)
+            ? { retryAfterSeconds: Math.max(1, Math.ceil(err.retryAfterSeconds)) }
+            : {}),
+        });
+      }
       if (res.destroyed || res.writableEnded) return;
-
       if (!streamed) {
         const headers = Number.isFinite(err?.retryAfterSeconds)
           ? { 'Retry-After': String(Math.max(1, Math.ceil(err.retryAfterSeconds))) }
           : {};
-        sendJson(res, statusForCode(code), projectErrorResponseBody(code, message), headers);
+        sendJson(res, statusForCode(code), projectErrorResponseBody(
+          code,
+          message,
+          retryable,
+        ), headers);
         return;
       }
       writeSseEvent(res, SSE_EVENTS.ERROR, projectErrorPayload(
         controller.signal.aborted ? ERROR_CODES.STREAM_ABORTED : code,
         controller.signal.aborted ? 'The request was cancelled.' : message,
+        retryable,
       ));
       res.end();
     }

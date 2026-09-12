@@ -120,6 +120,27 @@ describe('buildAuditEvent — pathHash', () => {
   });
 });
 
+describe('buildAuditEvent — generation.provider_failed', () => {
+  const fields = {
+    outcome: 'failed', reason: 'rate_or_quota_limited', provider: 'gemini', model: 'gemini-flash-latest',
+    category: 'rate_or_quota_limited', phase: 'request', requestKind: 'start', upstreamStatus: 429,
+    durationMs: 12, streamCommitted: false, retryable: true, retryAfterSeconds: 3,
+  };
+
+  it('accepts only bounded provider diagnostics', () => {
+    const event = buildAuditEvent(AUDIT_EVENT_TYPE.GENERATION_PROVIDER_FAILED, fields);
+    assert.equal(validateAuditEvent(event), true);
+    assert.equal(event.upstreamStatus, 429);
+  });
+
+  it('rejects messages, prompts and invalid status/category values', () => {
+    assert.throws(() => buildAuditEvent(AUDIT_EVENT_TYPE.GENERATION_PROVIDER_FAILED, { ...fields, message: 'secret' }), /not allow-listed/);
+    assert.throws(() => buildAuditEvent(AUDIT_EVENT_TYPE.GENERATION_PROVIDER_FAILED, { ...fields, prompt: 'secret' }), /not allow-listed/);
+    assert.throws(() => buildAuditEvent(AUDIT_EVENT_TYPE.GENERATION_PROVIDER_FAILED, { ...fields, upstreamStatus: 999 }), TypeError);
+    assert.throws(() => buildAuditEvent(AUDIT_EVENT_TYPE.GENERATION_PROVIDER_FAILED, { ...fields, category: 'made_up' }), TypeError);
+  });
+});
+
 describe('buildAuditEvent — index.job_started rootMode (bounded, not the generic reason field)', () => {
   const base = { outcome: 'started', jobId: 'job-1', collection: 'c', pathHash: hashIdentifier('/a/b'), kind: 'index' };
 

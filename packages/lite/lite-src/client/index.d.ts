@@ -56,12 +56,13 @@ export interface RetryInfo {
 /**
  * Bounded retry policy. Applies ONLY to pre-stream failures, and the
  * eligibility rule is DIFFERENT for `search()` versus `askV1()`/`askV2()`/
- * `askText()`, because Ask is not idempotent and Search is:
+ * `askText()`/`askAgent()`/`agentStep()`, because generation is not
+ * idempotent and Search is:
  *
  * - `search()`: network errors before any response, and HTTP
  *   `429`/`502`/`503`/`504`.
- * - `askV1()`/`askV2()`/`askText()`: ONLY a genuinely received pre-stream
- *   Semidex JSON error body whose own payload explicitly says
+ * - Ask and Agent methods: ONLY a genuinely received pre-stream Semidex JSON
+ *   error body whose own payload explicitly says
  *   `retryable: true`. A network error before any response is NEVER
  *   retried for Ask — a lost connection before headers cannot be told
  *   apart from "the server already started generating", and retrying would
@@ -665,6 +666,9 @@ export interface SemidexClient {
    *
    * There is no automatic retry once a stream is committed: a lost response
    * after a tool already ran must not cause your executor to run it twice.
+   * A continuation-side provider failure is also non-retryable because that
+   * failed step closes its claimed continuation. Only a server-confirmed
+   * no-work failure may retry the same continuation.
    */
   askAgent(args: AgentStartArgs): AsyncGenerator<AgentEvent, void, void>;
   askAgent(args: AgentContinueArgs): AsyncGenerator<AgentEvent, void, void>;

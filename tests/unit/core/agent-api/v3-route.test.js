@@ -41,6 +41,7 @@ function fakeGeminiClient(scripts, seen = []) {
       async generateContentStream(request) {
         seen.push(request);
         const chunks = scripts[i++] ?? [];
+        if (chunks instanceof Error) throw chunks;
         async function* gen() { for (const c of chunks) yield c; }
         return gen();
       },
@@ -63,10 +64,10 @@ function chunkWithText(text, usage) {
 }
 
 /** Builds a router with the real v3 route over a real runtime + real Gemini adapter. */
-function makeApp({ scripts = [], seen = [], principal = { keyId: 'key-1', operations: ['agent'], collections: ['*'] }, integrationPolicy } = {}) {
+function makeApp({ scripts = [], seen = [], principal = { keyId: 'key-1', operations: ['agent'], collections: ['*'] }, integrationPolicy, auditSink } = {}) {
   const provider = createGeminiProvider({ apiKey: 'test-key', model: 'gemini-test', createClientFn: fakeGeminiClient(scripts, seen) });
   const agentRuntime = createAgentRuntime({ generationProvider: provider });
-  const router = createRouter(integrationPolicy ? { integrationPolicy } : {});
+  const router = createRouter({ ...(integrationPolicy ? { integrationPolicy } : {}), ...(auditSink ? { auditSink } : {}) });
   registerAgentRoutesV3(router, { agentRuntime });
   return { router, agentRuntime, provider, principal, seen };
 }
@@ -263,6 +264,122 @@ describe('POST /api/v3/ask — request validation (pre-stream JSON errors)', () 
 });
 
 describe('POST /api/v3/ask — terminal semantics', () => {
+  it('projects a Gemini 429 as a retryable versioned error and records safe diagnostics', async () => {
+    const events = [];
+    const auditSink = { record: (event) => events.push(event), async flush() {}, async close() {} };
+    const upstream = Object.assign(new Error('private prompt and test-key'), {
+      status: 429,
+      retryAfterSeconds: 4,
+    });
+    const { router } = makeApp({ scripts: [upstream], auditSink });
+    const res = await call(router, { input: 'private prompt', tools: TOOLS });
+
+    assert.equal(res.statusCode, 502);
+    assert.equal(res.headers['Retry-After'], '4');
+    assert.deepEqual(res.json.error, {
+      apiVersion: 'v3',
+      code: 'provider_error',
+      message: 'Gemini could not start the generation request.',
+      retryable: true,
+    });
+    const event = events.find((entry) => entry.type === 'generation.provider_failed');
+    assert.equal(event.provider, 'gemini');
+    assert.equal(event.model, 'gemini-test');
+    assert.equal(event.category, 'rate_or_quota_limited');
+    assert.equal(event.upstreamStatus, 429);
+    assert.equal(event.requestKind, 'start');
+    assert.equal(event.streamCommitted, false);
+    assert.equal(event.retryable, true);
+    assert.equal(event.retryAfterSeconds, 4);
+    assert.ok(Number.isFinite(event.durationMs));
+    assert.ok(!JSON.stringify(event).includes('private prompt'));
+    assert.ok(!JSON.stringify(event).includes('test-key'));
+  });
+
+  it('distinguishes provider unavailability and timeout in audit without changing the wire code', async () => {
+    for (const [upstream, category, retryable] of [
+      [Object.assign(new Error('unavailable body'), { status: 503 }), 'unavailable', true],
+      [Object.assign(new Error('timeout body'), { code: 'ETIMEDOUT' }), 'timeout', false],
+    ]) {
+      const events = [];
+      const auditSink = { record: (event) => events.push(event), async flush() {}, async close() {} };
+      const { router } = makeApp({ scripts: [upstream], auditSink });
+      const res = await call(router, { input: 'hi', tools: TOOLS });
+      assert.equal(res.statusCode, 502);
+      assert.equal(res.json.error.code, 'provider_error');
+      assert.equal(res.json.error.retryable, retryable);
+      assert.equal(events.find((event) => event.type === 'generation.provider_failed').category, category);
+    }
+  });
+
+  it('does not advertise a provider-failed continuation as retryable after closing it', async () => {
+    const { router } = makeApp({ scripts: [
+      [chunkWithCall({ id: 'c1', name: 'lookup_items', args: { query: 'milk' } })],
+      new Error('temporary provider failure'),
+    ] });
+    const start = await call(router, { input: 'hi', tools: TOOLS });
+    const continuationId = start.events.find((event) => event.event === 'done').data.continuationId;
+
+    const failed = await call(router, {
+      continuationId,
+      toolResults: [{ callId: 'c1', ok: true, output: { count: 2 } }],
+    });
+
+    assert.equal(failed.statusCode, 502);
+    assert.deepEqual(failed.json.error, {
+      apiVersion: 'v3',
+      code: 'provider_error',
+      message: 'Gemini could not start the generation request.',
+      retryable: false,
+    });
+    const replay = await call(router, {
+      continuationId,
+      toolResults: [{ callId: 'c1', ok: true, output: { count: 2 } }],
+    });
+    assert.equal(replay.statusCode, 404);
+    assert.equal(replay.json.error.code, 'run_not_found');
+  });
+
+  it('does not infer retryability for an untyped continuation failure', async () => {
+    const router = createRouter();
+    registerAgentRoutesV3(router, {
+      agentRuntime: {
+        start: async () => { throw new Error('unexpected start call'); },
+        continue: async () => { throw new Error('unexpected continuation failure'); },
+        close() {},
+      },
+    });
+
+    const failed = await call(router, {
+      continuationId: 'opaque-run-id',
+      toolResults: [{ callId: 'c1', ok: true, output: {} }],
+    });
+
+    assert.equal(failed.statusCode, 500);
+    assert.equal(failed.json.error.code, 'internal_error');
+    assert.equal(failed.json.error.retryable, false);
+  });
+
+  it('never marks an untyped failure retryable after SSE has started', async () => {
+    const router = createRouter();
+    registerAgentRoutesV3(router, {
+      agentRuntime: {
+        start: async ({ onText }) => {
+          await onText('partial');
+          throw new Error('unexpected streamed failure');
+        },
+        continue: async () => { throw new Error('unexpected continuation call'); },
+        close() {},
+      },
+    });
+
+    const failed = await call(router, { input: 'hi', tools: TOOLS });
+    assert.equal(failed.statusCode, 200);
+    assert.equal(failed.events.at(-1).event, 'error');
+    assert.equal(failed.events.at(-1).data.code, 'internal_error');
+    assert.equal(failed.events.at(-1).data.retryable, false);
+  });
+
   it('a safety refusal with NO streamed text is a pre-stream typed failure', async () => {
     // finishReason SAFETY with empty content — Gemini's own documented
     // behavior when a content filter blocks a streamed response.

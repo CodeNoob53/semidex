@@ -176,7 +176,7 @@ export function isRetryablePreStreamSearch(err) {
  * The ONLY thing this calls retryable is a genuinely RECEIVED pre-stream
  * JSON error body (a real HTTP response — `err.status` is populated, so
  * this runs strictly before streamAsk() would ever call `markCommitted()`)
- * whose own payload identifies Ask API v1/v2 and explicitly sets
+ * whose own payload identifies Ask API v1/v2 or Agent API v3 and explicitly sets
  * `retryable: true` (see errorFromBody()/
  * errorFromPayload() in errors.js — `retryable` is read from the parsed
  * body, defaulting to `false` for a missing/malformed one). Trusting the
@@ -192,7 +192,7 @@ export function isRetryablePreStreamSearch(err) {
 export function isRetryablePreStreamAsk(err) {
   if (!(err instanceof SemidexApiError)) return false;
   if (err.status === null || err.status === undefined) return false;
-  if (err.apiVersion !== 'v1' && err.apiVersion !== 'v2') return false;
+  if (err.apiVersion !== 'v1' && err.apiVersion !== 'v2' && err.apiVersion !== 'v3') return false;
   return err.retryable === true;
 }
 

@@ -57,13 +57,21 @@ export class AgentStepError extends Error {
   /**
    * @param {'capability_unavailable'|'safety_refusal'|'stream_interrupted'|'output_limit_reached'|'malformed_tool_call'|'unknown_tool'|'invalid_tool_arguments'|'provider_error'} code
    * @param {string} message
-   * @param {{ retryable?: boolean }} [opts]
+   * @param {{ retryable?: boolean, provider?: string, providerFailureCategory?: string,
+   *   providerPhase?: string, providerModel?: string, upstreamStatus?: number|null,
+   *   retryAfterSeconds?: number }} [opts]
    */
-  constructor(code, message, { retryable = false } = {}) {
+  constructor(code, message, opts = {}) {
     super(message);
     this.name = 'AgentStepError';
     this.code = code;
-    this.retryable = retryable;
+    this.retryable = opts.retryable ?? false;
+    for (const field of [
+      'provider', 'providerFailureCategory', 'providerPhase', 'providerModel',
+      'upstreamStatus', 'retryAfterSeconds',
+    ]) {
+      if (Object.prototype.hasOwnProperty.call(opts, field)) this[field] = opts[field];
+    }
   }
 }
 

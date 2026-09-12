@@ -51,6 +51,7 @@ function fakeGeminiClient(scripts, seen) {
       async generateContentStream(request) {
         seen.push(request);
         const chunks = scripts[i++] ?? [];
+        if (chunks instanceof Error) throw chunks;
         async function* gen() { for (const c of chunks) yield c; }
         return gen();
       },
@@ -117,6 +118,23 @@ async function withAgentServer({ scripts = [], operations = ['agent'] }, fn) {
 }
 
 describe('packaged client <-> real POST /api/v3/ask', () => {
+  it('retries a server-confirmed pre-stream provider failure on an agent start', async () => {
+    const scripts = [Object.assign(new Error('temporary provider failure'), { status: 503 }), [textChunk('Recovered.')]];
+    await withAgentServer({ scripts }, async ({ base, token, seen }) => {
+      const client = createSemidexClient({
+        baseUrl: base,
+        apiKey: token,
+        retry: { attempts: 2, initialDelayMs: 1, maxDelayMs: 5, jitter: false },
+      });
+
+      const step = await client.agentStep({ input: 'hi', tools: TOOLS });
+
+      assert.equal(step.status, 'completed');
+      assert.equal(step.answer, 'Recovered.');
+      assert.equal(seen.length, 2);
+    });
+  });
+
   it('agentStep(): start -> requires_action -> tool result -> continuation -> completed', async () => {
     const scripts = [
       [callChunk({ id: 'c1', name: 'lookup_items', args: { query: 'milk' }, text: 'Looking...' })],

@@ -484,8 +484,8 @@ export function createSemidexClient({
   }
 
   /**
-   * Shared SSE-streaming implementation for askV1()/askV2() — both endpoints
-   * share identical transport/framing/error-projection semantics; only the
+   * Shared SSE-streaming implementation for askV1()/askV2()/askAgent(). The
+   * endpoints share transport/framing/error-projection semantics; only the
    * path and request body shape differ between them.
    * @param {string} path
    * @param {Object} requestBody

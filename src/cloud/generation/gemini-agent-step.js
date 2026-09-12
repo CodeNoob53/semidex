@@ -31,6 +31,7 @@
 // stores server-side and never exposes.
 import { AgentStepError, AGENT_MESSAGE_ROLE } from '../../core/generation/agent-step.js';
 import { validateToolArguments } from '../../core/agent/tool-schema.js';
+import { classifyGeminiAgentError } from './gemini-agent-error.js';
 
 /** Finish reasons that must NEVER be reported as a completed answer. */
 const REFUSAL_FINISH_REASONS = new Set([
@@ -185,17 +186,19 @@ export function createGeminiAgentStep({ getClient, apiKey, defaultModel, clientI
       ...(signal ? { abortSignal: signal } : {}),
     };
 
+    const model = requestedModel ?? defaultModel;
     let stream;
     try {
       stream = await client.models.generateContentStream({
-        model: requestedModel ?? defaultModel,
+        model,
         contents,
         config,
       });
     } catch (err) {
       if (signal?.aborted) throw new AgentStepError('stream_interrupted', 'The request was cancelled.');
+      const diagnostics = classifyGeminiAgentError(err, { phase: 'request', model });
       throw new AgentStepError('provider_error',
-        `Gemini generateContentStream failed: ${redactApiKeyFromMessage(err?.message, apiKey)}`, { retryable: true });
+        'Gemini could not start the generation request.', diagnostics);
     }
 
     let text = '';
@@ -237,8 +240,9 @@ export function createGeminiAgentStep({ getClient, apiKey, defaultModel, clientI
     } catch (err) {
       if (err instanceof AgentStepError) throw err;
       if (signal?.aborted) throw new AgentStepError('stream_interrupted', 'The request was cancelled mid-stream.');
+      const diagnostics = classifyGeminiAgentError(err, { phase: 'stream', model });
       throw new AgentStepError('stream_interrupted',
-        `Gemini stream failed while reading the response: ${redactApiKeyFromMessage(err?.message, apiKey)}`, { retryable: true });
+        'Gemini interrupted the response stream.', diagnostics);
     }
 
     if (signal?.aborted) throw new AgentStepError('stream_interrupted', 'The request was cancelled.');

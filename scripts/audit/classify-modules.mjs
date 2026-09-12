@@ -349,6 +349,7 @@ export const CLOUD_ONLY_PATH_PATTERNS = [
   // function-calling shape. The neutral half of that contract lives in
   // src/core/generation/agent-step.js and stays 'shared'.
   /^src\/cloud\/generation\/gemini-agent-step\.js$/,
+  /^src\/cloud\/generation\/gemini-agent-error\.js$/,
   // gemini-model-probe.js / gemini-model-probe-api.js — Gemini-only model
   // availability verification (the API exposes no deprecation field, so the
   // only reliable signal is a real call). Cloud-only for the same reason
