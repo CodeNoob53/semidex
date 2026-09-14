@@ -288,10 +288,84 @@ describe('installed package — semidex-lite/client export surface', () => {
     }
   });
 
-  it('package.json declares exactly one export subpath, "./client" — no unintended internal module is exposed', () => {
+  it('package.json declares exactly the two intended export subpaths — no unintended internal module is exposed', () => {
+    // The list is pinned, not merely checked for membership: the value of
+    // this assertion is that ADDING an export is a deliberate, reviewed act.
+    // "./mcp" (0.2.0) is the opt-in client-side MCP bridge; it is a separate
+    // subpath so that importing the HTTP client never pulls the bridge in.
     const pkg = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf-8'));
-    assert.deepEqual(Object.keys(pkg.exports ?? {}), ['./client'], 'the installed package.json must declare exactly one export subpath');
+    assert.deepEqual(Object.keys(pkg.exports ?? {}), ['./client', './mcp'],
+      'the installed package.json must declare exactly the two documented export subpaths');
     assert.deepEqual(pkg.exports['./client'], { types: './lite-src/client/index.d.ts', default: './lite-src/client/index.js' });
+    assert.deepEqual(pkg.exports['./mcp'], { types: './lite-src/mcp/index.d.ts', default: './lite-src/mcp/index.js' });
+  });
+
+  it('the MCP bridge runtime and declaration files are all present in the installed package', () => {
+    for (const rel of ['lite-src/mcp/index.js', 'lite-src/mcp/toolset.js', 'lite-src/mcp/policy.js',
+      'lite-src/mcp/schema.js', 'lite-src/mcp/index.d.ts']) {
+      assert.ok(existsSync(join(packageDir, rel)), `installed package must ship "${rel}"`);
+    }
+  });
+
+  it('`import "semidex-lite/mcp"` resolves from a separate consumer directory and enforces deny-by-default', () => {
+    // A real installed-consumer check, for the same reason as the client one
+    // above: repo-relative unit tests import lite-src/mcp/index.js directly
+    // and would never catch a packaging or exports-map mistake.
+    //
+    // It also asserts the bridge's single most important behaviour through
+    // the packaged artifact: constructing WITHOUT an allowlist or authorize
+    // callback throws. If that ever regressed into a permissive default, an
+    // installed consumer would silently expose every tool on their MCP
+    // server to a model.
+    const consumerScript = join(installDir, 'consumer-mcp-check.mjs');
+    writeFileSync(consumerScript, `
+      import { createMcpAgentToolset, McpBridgeError, MCP_BRIDGE_ERROR, convertInputSchema } from 'semidex-lite/mcp';
+      import assert from 'node:assert/strict';
+
+      assert.equal(typeof createMcpAgentToolset, 'function');
+      assert.equal(McpBridgeError.prototype instanceof Error, true);
+      assert.equal(MCP_BRIDGE_ERROR.POLICY_DENIED, 'policy_denied');
+
+      const client = { listTools: async () => ({ tools: [] }), callTool: async () => ({}) };
+
+      // Deny by default: no allow list and no authorize callback -> refuses to construct.
+      assert.throws(() => createMcpAgentToolset({ client }), /no permissive default/i);
+
+      // An explicit allowlist constructs normally.
+      const toolset = createMcpAgentToolset({ client, allow: ['search'] });
+      assert.equal(typeof toolset.discover, 'function');
+      assert.equal(typeof toolset.execute, 'function');
+      assert.equal(typeof toolset.runAgentLoop, 'function');
+
+      // Fail-closed schema conversion survives packaging.
+      assert.throws(
+        () => convertInputSchema({ type: 'object', properties: { a: { type: 'string', pattern: '^x$' } } }),
+        /pattern/,
+      );
+      console.log('OK');
+    `, 'utf-8');
+
+    const out = execFileSync(process.execPath, [consumerScript], { encoding: 'utf-8' });
+    assert.match(out, /OK/);
+  });
+
+  it('the MCP bridge example ships and imports from the package, not a repo-relative path', () => {
+    const examplePath = join(packageDir, 'examples', 'mcp-agent-bridge.mjs');
+    assert.ok(existsSync(examplePath), 'installed package must ship examples/mcp-agent-bridge.mjs');
+    const source = readFileSync(examplePath, 'utf-8');
+    assert.match(source, /from ['"]semidex-lite\/mcp['"]/);
+    assert.match(source, /from ['"]semidex-lite\/client['"]/);
+  });
+
+  it('the MCP bridge adds NO runtime dependency — @modelcontextprotocol/sdk is not depended on', () => {
+    // The bridge duck-types listTools()/callTool() precisely so semidex-lite
+    // never pins an MCP SDK version on its consumers. A dependency appearing
+    // here would mean the injected-client design had been abandoned.
+    const pkg = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf-8'));
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      assert.ok(!Object.keys(pkg[field] ?? {}).some((d) => d.startsWith('@modelcontextprotocol/')),
+        `the MCP bridge must not introduce an MCP SDK ${field}`);
+    }
   });
 
   it('`import "semidex-lite/client"` resolves from a separate consumer directory and exposes createSemidexClient + SemidexApiError + both known-event guards', () => {

@@ -124,9 +124,16 @@ your backend -> validate, authorize, execute; return toolResults
 Semidex     -> another tool request or completed answer
 ```
 
-Semidex does not execute tools or connect to your MCP servers. There is no
-implicit retrieval or citation guarantee in agent mode. Expose search as an
-application tool when your agent needs indexed knowledge.
+The **Semidex server** does not execute tools and does not connect to your MCP
+servers: it receives tool names and argument schemas, returns the calls the
+model wants made, and never holds your MCP credentials. Optionally, the
+**client-side bridge** below can execute allowed MCP tools inside *your*
+backend process — see [MCP bridge](#mcp-bridge-020-opt-in). That boundary is
+unchanged by the bridge; the bridge only removes the boilerplate on your side
+of it.
+
+There is no implicit retrieval or citation guarantee in agent mode. Expose
+search as an application tool when your agent needs indexed knowledge.
 
 With the server running and Gemini configured, create a dedicated key:
 
@@ -150,6 +157,105 @@ must not blindly retry a tool action after an ambiguous failure.
 See the [Ask v3 contract](https://github.com/CodeNoob53/semidex/blob/main/docs/en/agent-api-v3.md)
 for schemas, limits, streaming events and recovery rules.
 
+
+### MCP bridge (0.2.0, opt-in)
+
+`semidex-lite/mcp` turns an already-connected MCP session into agent tools, so
+you do not hand-write schema conversion, `requires_action` handling and the
+continuation loop for every project — and do not invent facade tools like
+`search_products` just to avoid doing it. Adding a new MCP tool becomes an
+allowlist entry, not a new adapter.
+
+```js
+import { createSemidexClient } from 'semidex-lite/client';
+import { createMcpAgentToolset } from 'semidex-lite/mcp';
+
+const toolset = createMcpAgentToolset({
+  client: myMcpClient,              // already connected; the bridge never does OAuth
+  allow: ['inventory.lookup'],      // nothing is exposed unless named
+  deny: ['inventory.adjust'],       // deny always wins
+  namespace: 'store',
+  authorize: ({ phase, arguments: args, context }) =>
+    phase !== 'execution' || Boolean(context?.userId),
+  audit: (record) => log.info(record),
+});
+
+await toolset.discover();
+
+const result = await toolset.runAgentLoop({
+  client: createSemidexClient({ baseUrl, apiKey }),
+  input: 'How many units of widget-a are in stock?',
+  maxModelSteps: 4,
+  context: { userId },              // reaches authorize() only
+});
+```
+
+**Where it runs.** In your backend, next to your MCP client:
+
+```text
+MCP client -> semidex-lite bridge -> agentStep()
+requires_action -> policy gate -> MCP tools/call -> toolResults -> continuation
+```
+
+The Semidex server is not part of that inner loop. It never receives MCP
+credentials, never opens an MCP connection, and never executes a tool.
+
+**Security model.**
+
+- **Deny by default.** Construction fails unless you pass `allow` or
+  `authorize`. `deny` overrides both.
+- **MCP annotations are not a boundary.** `readOnlyHint`/`destructiveHint` come
+  from the very server you are deciding whether to trust, and are optional —
+  absent means unknown, never safe. They are forwarded to `authorize` as
+  advisory context and never grant access. A write tool becomes callable the
+  same way a read-only one does: by being named.
+- **`authorize` re-runs before every call**, with the arguments the model
+  actually chose. A tool allowed at discovery can still be denied at execution.
+  An `authorize` that throws is a denial.
+- **Fail-closed schemas.** An MCP `inputSchema` using `$ref`, `anyOf`,
+  `pattern`, `const`, `format`, `minimum` and the like cannot be expressed in
+  the v3 subset, so the **tool is excluded** and listed in
+  `toolset.diagnostics`. Constraints are never silently dropped — that would
+  widen the arguments a tool accepts beyond what its author declared. Use
+  `mapTool` to supply an equivalent schema explicitly.
+- **No automatic retries.** A timeout or transport error after `tools/call` was
+  sent is ambiguous: the side effect may already have happened. The call fails
+  and the model is told.
+- **Bounded snapshot.** `discover()` follows MCP pagination to the last page,
+  then deep-freezes the result; a run executes only against the snapshot it
+  started with, so a mid-run `tools/list` change cannot quietly alter the
+  contract the model was shown. Writing your own loop instead of
+  `runAgentLoop()`? Pass `execute(calls, { snapshot })` to pin it — a snapshot
+  from a *different* toolset is refused, so one bridge can never execute
+  another MCP session's tools through its own credentials.
+- **Aggregate v3 ceilings fail discovery closed** (32 tools, 64KB of
+  definitions). `discover()` throws `too_many_tools` / `schema_too_large` with
+  `details` naming the overflow, rather than silently keeping the first 32 —
+  `tools/list` order is not a priority policy, so which tools an agent loses
+  stays your decision. A malformed pagination cursor fails the same way, never
+  as a successful-but-empty tool set.
+- **Cancellation is propagated**, not just awaited: `signal` and `timeoutMs`
+  are passed to the MCP client itself, so an abort cancels the in-flight
+  request instead of only stopping the bridge listening.
+- **Audit carries codes, counts and timings only** — never arguments, outputs,
+  credentials, or your private `context`.
+
+Every failure — denial, invalid arguments, MCP `isError`, timeout, transport
+error, oversized result — becomes a failed tool result (`{ ok: false, error }`),
+never a fabricated success, and never a thrown exception that would strand the
+other calls in a batch.
+
+The bridge takes **no dependency on `@modelcontextprotocol/sdk`**. It
+duck-types `listTools()`/`callTool()`, which the SDK's `Client` satisfies
+structurally, so you keep control of the SDK version, the transport, and the
+session lifetime.
+
+```bash
+node node_modules/semidex-lite/examples/mcp-agent-bridge.mjs
+```
+
+The [example](./examples/mcp-agent-bridge.mjs) uses an in-memory fake MCP
+server, so it runs with no MCP credentials.
 ## Direction and roadmap
 
 The near-term focus is a stable public integration surface, one reproducible

@@ -564,10 +564,45 @@ export interface AgentUnknownEvent {
 
 export type AgentEvent = AgentAnswerDeltaEvent | AgentDoneEvent | AgentUnknownEvent;
 
+/**
+ * Recursively readonly. Used for INPUT positions the client only serializes,
+ * so a caller may pass frozen or deeply-readonly data without copying it.
+ *
+ * THE SINGLE DEFINITION for this package — `semidex-lite/mcp` re-exports this
+ * one rather than declaring its own, so the two halves cannot drift apart.
+ *
+ * Functions pass through UNCHANGED. Without that branch every function type
+ * matches `T extends object` and is rewritten into a mapped object with no
+ * call signature, i.e. `{}` — so a `DeepReadonly<(a: number) => string>`
+ * stops being callable, and any object carrying methods (a `Date`, a class
+ * instance) loses them. These shapes are not JSON-serializable and so are
+ * never part of a request body anyway; leaving them alone is both correct and
+ * the least surprising behaviour.
+ */
+export type DeepReadonly<T> =
+  T extends (...args: any[]) => unknown ? T
+    : T extends (infer U)[] ? ReadonlyArray<DeepReadonly<U>>
+      : T extends ReadonlyArray<infer U> ? ReadonlyArray<DeepReadonly<U>>
+        : T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+          : T;
+
+/**
+ * What `tools` accepts.
+ *
+ * Deliberately readonly-tolerant: the client never mutates a tool definition,
+ * it only JSON-serializes it into the request body. Demanding a MUTABLE array
+ * would therefore be a type-level claim the implementation does not make, and
+ * it forced callers holding legitimately frozen definitions — anything from
+ * `semidex-lite/mcp`'s deep-frozen snapshots to a plain `Object.freeze`d
+ * constant — to deep-copy for no runtime reason. Widening an input this way
+ * is safe for existing callers: every mutable array already satisfies it.
+ */
+export type AgentToolDefinitionsInput = ReadonlyArray<DeepReadonly<AgentToolDefinition>>;
+
 /** Starts a run. `tools` is required — agent mode exists to expose YOUR tools. */
 export interface AgentStartArgs {
   input: string;
-  tools: AgentToolDefinition[];
+  tools: AgentToolDefinitionsInput;
   systemInstructions?: string;
   model?: string;
   maxModelSteps?: number;

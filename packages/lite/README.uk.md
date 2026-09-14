@@ -124,7 +124,13 @@ Semidex     -> requires_action + toolCalls + continuationId
 Semidex     -> наступний запит інструментів або completed із відповіддю
 ```
 
-Semidex не виконує інструменти та не підключається до ваших MCP-серверів.
+**Сервер Semidex** не виконує інструменти та не підключається до ваших
+MCP-серверів: він отримує лише назви інструментів і схеми аргументів, повертає
+виклики, яких хоче модель, і ніколи не володіє вашими MCP-обліковими даними.
+Опційно **клієнтський bridge** може виконувати дозволені MCP-інструменти
+всередині *вашого* backend-процесу — див. [MCP bridge](#mcp-bridge-020-opt-in).
+Ця межа від bridge не змінюється: він лише прибирає рутину з вашого боку.
+
 Агентний режим не виконує прихований retrieval і не гарантує citations.
 Якщо агенту потрібна база знань, надайте пошук як інструмент застосунку.
 
@@ -150,6 +156,105 @@ scope `agent` автоматично. Continuation зберігається в �
 Схеми, ліміти, streaming-події та правила відновлення описані в
 [контракті Ask v3](https://github.com/CodeNoob53/semidex/blob/main/docs/en/agent-api-v3.md).
 
+
+### MCP bridge (0.2.0, opt-in)
+
+`semidex-lite/mcp` перетворює вже підключену MCP-сесію на інструменти агента,
+щоб не писати в кожному проєкті конвертацію схем, обробку `requires_action` і
+цикл continuation — і не вигадувати сурогатні інструменти на кшталт
+`search_products`, аби цього уникнути. Додати новий MCP-інструмент — це запис
+в allowlist, а не новий спеціалізований адаптер.
+
+```js
+import { createSemidexClient } from 'semidex-lite/client';
+import { createMcpAgentToolset } from 'semidex-lite/mcp';
+
+const toolset = createMcpAgentToolset({
+  client: myMcpClient,              // вже підключений; bridge не робить OAuth
+  allow: ['inventory.lookup'],      // без явної згадки не дозволено нічого
+  deny: ['inventory.adjust'],       // deny завжди має пріоритет
+  namespace: 'store',
+  authorize: ({ phase, arguments: args, context }) =>
+    phase !== 'execution' || Boolean(context?.userId),
+  audit: (record) => log.info(record),
+});
+
+await toolset.discover();
+
+const result = await toolset.runAgentLoop({
+  client: createSemidexClient({ baseUrl, apiKey }),
+  input: 'Скільки одиниць widget-a на складі?',
+  maxModelSteps: 4,
+  context: { userId },              // потрапляє лише в authorize()
+});
+```
+
+**Де це виконується.** У вашому backend, поруч із вашим MCP-клієнтом:
+
+```text
+MCP client -> semidex-lite bridge -> agentStep()
+requires_action -> policy gate -> MCP tools/call -> toolResults -> continuation
+```
+
+Сервер Semidex не бере участі в цьому циклі. Він не отримує MCP-credentials,
+не відкриває MCP-з'єднання і не виконує інструментів.
+
+**Модель безпеки.**
+
+- **Заборонено за замовчуванням.** Конструктор впаде, якщо не передати `allow`
+  або `authorize`. `deny` перекриває обидва.
+- **MCP-анотації не є межею безпеки.** `readOnlyHint`/`destructiveHint` надає
+  той самий сервер, чию надійність ви й оцінюєте, і вони необов'язкові:
+  відсутність означає «невідомо», а не «безпечно». Вони передаються в
+  `authorize` як допоміжні дані й ніколи не надають доступ. Write-інструмент
+  стає доступним так само, як read-only: його треба назвати явно.
+- **`authorize` викликається повторно перед кожним викликом**, уже з реальними
+  аргументами моделі. Інструмент, дозволений під час discovery, усе одно може
+  бути заборонений під час виконання. Якщо `authorize` кидає помилку — це
+  відмова.
+- **Fail-closed для схем.** MCP `inputSchema` з `$ref`, `anyOf`, `pattern`,
+  `const`, `format`, `minimum` тощо не виражається в піднаборі v3, тому
+  **інструмент виключається** і потрапляє в `toolset.diagnostics`. Обмеження
+  ніколи не відкидаються мовчки — це розширило б множину аргументів, яку
+  інструмент приймає, понад те, що задекларував його автор. Для явної заміни
+  схеми є `mapTool`.
+- **Жодних автоматичних повторів.** Timeout або помилка транспорту після
+  надсилання `tools/call` є неоднозначними: побічний ефект міг уже статися.
+  Виклик завершується помилкою, і модель про це дізнається.
+- **Незмінний snapshot.** `discover()` проходить MCP-пагінацію до останньої
+  сторінки й глибоко заморожує результат; run виконує лише те, що було в його
+  snapshot, тож зміна `tools/list` посеред run не може непомітно змінити
+  контракт, показаний моделі. Якщо пишете власний цикл замість
+  `runAgentLoop()` — закріплюйте snapshot через `execute(calls, { snapshot })`;
+  snapshot від *іншого* toolset відхиляється, тож один bridge не може виконати
+  інструменти чужої MCP-сесії через власні облікові дані.
+- **Сукупні ліміти v3 валять discovery fail-closed** (32 інструменти, 64 КБ
+  definitions). `discover()` кидає `too_many_tools` / `schema_too_large` з
+  `details`, а не лишає мовчки перші 32: порядок `tools/list` не є політикою
+  пріоритетів, тож рішення, які інструменти втратить агент, лишається за вами.
+  Некоректний pagination-курсор валить discovery так само — а не дає успішний
+  порожній набір.
+- **Скасування передається далі**, а не лише очікується локально: `signal` і
+  `timeoutMs` передаються самому MCP-клієнту, тож abort скасовує запит, а не
+  просто припиняє очікування.
+- **Audit містить коди, лічильники й таймінги** — без аргументів, результатів,
+  секретів і вашого приватного `context`.
+
+Будь-яка відмова — policy, невалідні аргументи, MCP `isError`, timeout, збій
+транспорту, завеликий результат — стає failed tool result
+(`{ ok: false, error }`), а не вигаданим успіхом, і не винятком, який залишив
+би решту викликів пакета без відповідей.
+
+Bridge **не залежить від `@modelcontextprotocol/sdk`**. Він duck-типізує
+`listTools()`/`callTool()`, що структурно задовольняє `Client` із SDK, тож
+версія SDK, транспорт і час життя сесії лишаються під вашим контролем.
+
+```bash
+node node_modules/semidex-lite/examples/mcp-agent-bridge.mjs
+```
+
+[Приклад](./examples/mcp-agent-bridge.mjs) використовує in-memory фейковий
+MCP-сервер, тож запускається без MCP-credentials.
 ## Напрям розвитку
 
 Найближчий фокус — стабільний публічний integration surface, відтворюваний
