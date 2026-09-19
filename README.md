@@ -5,170 +5,208 @@
 [![CI](https://github.com/CodeNoob53/semidex/actions/workflows/smoke.yml/badge.svg)](https://github.com/CodeNoob53/semidex/actions/workflows/smoke.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.16-339933?logo=nodedotjs&logoColor=white)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
-[![npm downloads: semidex-lite](https://img.shields.io/npm/dw/semidex-lite?label=semidex-lite%20downloads&logo=npm)](https://www.npmjs.com/package/semidex-lite)
-[![MCP](https://img.shields.io/badge/MCP-compatible-5c4ee5)](https://modelcontextprotocol.io/)
-[![Qdrant](https://img.shields.io/badge/vector%20store-Qdrant-dc244c)](https://qdrant.tech/)
 
-Semidex is an open retrieval and grounded-answering system that turns document
-collections into searchable, navigable knowledge bases for people,
-applications, and AI agents. It provides the complete path from document
-ingestion and structure-aware chunking to dense+sparse embeddings, hybrid
-retrieval, source evidence, streamed answers, and agent access.
+**Search your documents, inspect the evidence, and give AI agents a navigable knowledge base.**
 
-Semidex is designed for personal research, education, internal knowledge,
-developer tools, and assistants embedded in websites, bots, or other products.
-The project is an experimental MVP under active development; its current Admin
-UI is primarily an administration and debugging surface, not a finished user
-application.
+Semidex is a local-first document retrieval and grounded-answering system. It
+indexes files into Qdrant, combines semantic and lexical search, and preserves
+source context so people, applications, and AI agents can check what an answer
+is based on.
 
-## What Semidex provides
+This README covers **Full Semidex**, run from source: the indexer, Admin UI,
+read-only MCP server, and HTTP APIs, with local and cloud provider options.
+For the separate cloud-oriented npm package, see [Semidex Lite](packages/lite/README.md).
 
-- **A complete ingestion pipeline:** document parsing, deterministic identity,
-  incremental indexing, token-aware chunking, embeddings, and Qdrant storage.
-- **Structure-aware Markdown:** sections, tables, code blocks, and checklists
-  remain connected to canonical source content through
-  [skeleton-first chunking](docs/design/skeleton-first-chunking.md).
-- **Multilingual hybrid retrieval:** dense semantic and sparse lexical signals
-  are fused in Qdrant; see [retrieval](docs/en/retrieval.md) and the
-  [benchmark methodology](docs/en/benchmarking.md).
-- **Inspectable evidence:** agents can navigate collection skeletons and fetch
-  bounded section or file context instead of treating documents as anonymous
-  fragments.
-- **Two integration boundaries:** a versioned
-  [Ask API](docs/design/ask-application-runtime.md) for applications and a
-  read-only [MCP server](docs/en/mcp-tools.md) for independent AI agents.
-- **Local and cloud composition:** providers are selected by deployment rather
-  than embedded into retrieval contracts; see
-  [architecture](docs/en/architecture.md).
+[Get started](#quick-start) · [Capabilities](docs/en/features.md) ·
+[Architecture](docs/en/architecture.md) · [Documentation](docs/en/README.md) ·
+[Testing](docs/en/testing.md)
 
-## Project lines
+## What you can do
 
-| Project | Purpose | Status |
-|---|---|---|
-| **Semidex Lite** | A cloud-oriented npm package for adding document ingestion, Qdrant Cloud retrieval, and grounded Ask to another application's backend without local model infrastructure. | Published MVP. Read the [Semidex Lite README](packages/lite/README.md) or view the [npm package](https://www.npmjs.com/package/semidex-lite). |
-| **Semidex Codebase** | A planned code-aware edition for repository ingestion, symbol and reference metadata, exact symbol lookup, dependency/call-graph navigation, and Git-aware incremental indexing. | Product development has not started. The shared Semidex foundation already contains structural chunking, deterministic identity, retrieval, and navigation capabilities that this edition can reuse. |
+- **Build a document knowledge base.** Index Markdown, plain text, PDFs, and
+  supported Pandoc-converted formats; reuse unchanged files on subsequent runs.
+- **Keep Markdown structure.** Navigate sections and recover original tables,
+  code blocks, and checklists through skeleton-first indexing.
+- **Find evidence across languages.** Combine dense and sparse retrieval with
+  reciprocal rank fusion, source filters, optional tags, and MCP reranking.
+- **Read beyond a search snippet.** Fetch neighboring chunks or bounded section
+  and file context, with source identity and pagination.
+- **Connect agents and applications.** Use MCP for agent-directed retrieval,
+  the Search API for evidence, or Ask for streamed answers with citations.
+- **Operate locally.** Manage collections, indexing jobs, settings, search, and
+  document inspection through the Admin UI. Local ONNX embeddings and Ollama
+  generation are available alongside Qdrant Cloud Inference and Gemini.
 
-This repository currently contains the shared Semidex foundation and the
-local-first reference application from which the editions are composed. Full
-Semidex does not yet have a supported npm package; run it from source while its
-installation, UI, and remaining critical functionality are being hardened.
+Full Semidex is an **experimental MVP under active development**. Markdown has
+the strongest structural support; other formats use a legacy chunking path.
+OCR and image understanding are not implemented. The Admin UI is an operator
+interface, and Agent API v3 is experimental. See the
+[capability guide](docs/en/features.md) for boundaries and prerequisites.
 
 ## Quick start
 
-### Semidex Lite
+You need Git, **Node.js 20.16+**, npm, and a reachable Qdrant instance. The
+example below uses local Qdrant and local BGE-M3 ONNX embeddings. Docker is
+needed only if you use the container command. Ollama is optional for this
+Markdown indexing path.
 
-For a cloud-oriented application integration:
+### 1. Install from source
 
 ```bash
-npm install semidex-lite
-npx semidex-lite --help
+git clone https://github.com/CodeNoob53/semidex.git
+cd semidex
+npm ci
 ```
 
-Lite requires a Qdrant Cloud cluster and a supported cloud generation
-provider. Its package README documents environment variables, indexing, Ask
-API v1/v2, caller-owned conversation history, and deployment boundaries:
-[packages/lite/README.md](packages/lite/README.md).
+Copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell or
+`cp .env.example .env` in a POSIX shell). For this local setup, set:
 
-### Full Semidex from source
+```dotenv
+QDRANT_URL=http://127.0.0.1:6333
+QDRANT_KEY=
+ONNX_EMBED=1
+```
 
-Prerequisites: Node.js 20.16+, Qdrant Cloud or a local Qdrant server, and Git.
-Local generation through Ollama and local BGE-M3 embeddings are configured
-separately.
+If you do not already have Qdrant running:
+
+```bash
+docker run -d --name semidex-qdrant -p 127.0.0.1:6333:6333 -v semidex-qdrant-data:/qdrant/storage qdrant/qdrant
+```
+
+The first ONNX embedding operation downloads approximately **2.3 GB** of model
+files and caches them for later runs. See [installation](docs/en/installation.md)
+for Qdrant Cloud, Ollama, and Windows GPU setup.
+
+### 2. Index your documents
+
+PowerShell:
 
 ```powershell
-git clone https://github.com/CodeNoob53/semidex.git
-Set-Location semidex
-npm install
-Copy-Item .env.example .env
+$env:COLLECTION = 'my-docs'
+npm run index -- .\docs\en
+```
+
+Bash/zsh:
+
+```bash
+COLLECTION=my-docs npm run index -- ./docs/en
+```
+
+Replace the example folder with your own Markdown documentation. Always set
+`COLLECTION`. Keep one compatible embedding profile per collection; provider,
+model, or schema changes can require reindexing.
+
+### 3. Open the Admin UI
+
+```bash
 npm run admin:build
 npm run admin
 ```
 
-Open [http://127.0.0.1:8642](http://127.0.0.1:8642). Before indexing, configure
-Qdrant and the embedding/generation providers you intend to use.
+Open [http://127.0.0.1:8642](http://127.0.0.1:8642) to browse your collection,
+search, and inspect source evidence. Ask additionally needs a configured
+generation provider; see [configuration](docs/en/configuration.md).
 
-The complete setup guide covers local and cloud Qdrant, model downloads,
-Ollama, Windows DirectML/CUDA, indexing, verification, and troubleshooting:
-**[Installation guide](docs/en/installation.md)**.
+Use `npm run doctor` to diagnose environment issues and `npm run smoke` for
+offline checks.
 
-## Core commands
+## Connect an agent or application
 
-| Command | Purpose |
-|---|---|
-| `npm run admin:build` | Build the Admin UI. |
-| `npm run admin` | Start the Admin API and UI at `127.0.0.1:8642`. |
-| `COLLECTION=my-docs npm run index -- ./docs` | Index a file or directory. Always set `COLLECTION`. |
-| `npm run mcp` | Start the read-only MCP server over stdio. |
-| `npm run sync` | Synchronize collection metadata and Qdrant payload indexes. |
-| `npm run doctor` | Run read-only environment diagnostics. |
-| `npm test` | Run the bounded unit suite. |
-| `npm run smoke` | Run offline smoke tests. |
+| Interface | Use it for | Contract |
+|---|---|---|
+| MCP over stdio | Let an external AI agent search and navigate your indexed documents | Read-only tools; launch with `npm run mcp` |
+| `POST /api/v1/search` | Retrieve evidence from an application backend | Bearer key with `search` scope |
+| `POST /api/v1/ask` | Ask a grounded question with streamed output | Bearer key with `generate` scope |
+| `POST /api/v2/ask` | Grounded conversation with caller-supplied history | Bearer key with `generate` scope; caller owns history |
+| `POST /api/v3/ask` | Run one experimental model step with caller-defined tools | Bearer key with `agent` scope; caller executes tools |
 
-PowerShell indexing example:
+For MCP clients, configure `node` as the command and the absolute path to
+`src/mcp/server.js` as its argument. The server reads the repository's `.env`.
+The [MCP guide](docs/en/mcp-tools.md) describes discovery, search, and bounded
+context retrieval.
 
-```powershell
-$env:COLLECTION = 'my-docs'
-$env:ONNX_EMBED = '1'
-npm run index -- .\docs
+For HTTP integration, create a collection-scoped key in the same Full Semidex
+environment as the Admin server:
+
+```bash
+npm run key -- add --name my-app --collection my-docs --operation search --operation generate
 ```
 
-Do not mix embedding providers inside one collection. Provider, vector schema,
-or indexing-schema changes require a compatible reindex.
+Keep the returned token in your backend and send it as
+`Authorization: Bearer <token>`. Integration routes require configured keys;
+the Admin server binds to loopback by default, and Admin routes do not use these keys. Key scopes,
+rate limits, and Ask token budgets are documented in the
+[capability guide](docs/en/features.md). Agent v3 has a separate
+[API contract](docs/en/agent-api-v3.md) and does not inherit Ask's retrieval and
+citation guarantees.
 
 ## How it works
 
-```text
-documents
-  -> parse and preserve source structure
-  -> token-aware retrieval chunks + navigation nodes
-  -> optional summaries and tags
-  -> dense + sparse embeddings
-  -> Qdrant vectors, payloads, and collection profile
-  -> hybrid retrieval and bounded evidence
-       -> Ask API: grounded streamed answers
-       -> MCP: search, navigation, and source inspection tools
+```mermaid
+flowchart LR
+    D[Documents] --> I[Parse and chunk]
+    I --> E[Embed content]
+    I --> N[Markdown structure and navigation]
+    E --> Q[(Qdrant)]
+    N --> Q
+    Q --> R[Hybrid retrieval and bounded evidence]
+    R --> M[Read-only MCP tools]
+    R --> U[Admin UI and Search API]
+    R --> A[Ask v1/v2 and generation]
 ```
 
-Markdown currently has the strongest structural support. PDF, office/Pandoc,
-and plain-text ingestion remain format-dependent; OCR and image understanding
-are planned rather than implemented. See
-[chunking quality](docs/en/chunking-quality.md) and
-[project status](docs/en/roadmap.md#current-snapshot).
+The Full composition supplies local and cloud capabilities to shared indexing,
+storage, retrieval, and Admin modules. Collection embedding profiles keep
+indexing and query embeddings compatible. Markdown navigation nodes help find
+the right section; retrieved source content supplies the evidence.
+
+See [architecture](docs/en/architecture.md) for runtime boundaries and data
+flow, and [project structure](docs/en/project-structure.md) for the source map.
+
+## Development and verification
+
+```bash
+npm run admin:build
+npm test
+npm run smoke
+```
+
+These are the repository's core CI checks. `npm test` first type-checks the Lite
+client contracts, then runs the shared Full/Lite unit suite with bounded
+concurrency. Offline tests, live integration tests, and retrieval benchmarks
+serve different purposes; passing one does not establish the others.
+
+The test base covers indexing and structural chunking, retrieval and evidence
+assembly, MCP, Admin UI and API behavior, provider composition, Ask and agent
+contracts, and security boundaries. Retrieval evaluation includes internal
+corpora and external benchmark harnesses. Results apply to their recorded
+dataset, provider, and settings, rather than proving universal RAG quality.
+
+Read [testing](docs/en/testing.md) for commands and dependencies, and
+[benchmarking](docs/en/benchmarking.md) for datasets, metrics, and result
+interpretation. For UI development, run `npm run admin` and
+`npm run admin:dev` in separate terminals.
 
 ## Documentation
 
-| Document | Scope |
+| Guide | What it covers |
 |---|---|
-| [Installation](docs/en/installation.md) | Full source setup, Lite entry point, providers, and verification |
-| [Architecture](docs/en/architecture.md) | Runtime composition, indexing, storage, and provider boundaries |
-| [Project structure](docs/en/project-structure.md) | Shared, local, cloud, and edition-owned modules |
-| [Retrieval](docs/en/retrieval.md) | Dense/sparse search, RRF, reranking, and evidence |
-| [MCP tools](docs/en/mcp-tools.md) | Agent integration and tool reference |
-| [Configuration](docs/en/configuration.md) | Settings, models, formats, Qdrant, and hardware |
-| [Operations](docs/en/operations.md) | Usage, maintenance, and troubleshooting |
-| [Testing](docs/en/testing.md) | Test boundaries and commands |
-| [Roadmap](docs/en/roadmap.md) | Current state, priorities, and future product tracks |
+| [Installation](docs/en/installation.md) | Source setup, providers, model downloads, and diagnostics |
+| [Capabilities](docs/en/features.md) | Shipped Full features, optional dependencies, and limitations |
+| [Architecture](docs/en/architecture.md) | Runtime composition, indexing, storage, and API boundaries |
+| [Retrieval](docs/en/retrieval.md) | Hybrid search, profiles, reranking, and evidence |
+| [MCP tools](docs/en/mcp-tools.md) | Tool reference and agent workflows |
+| [Configuration](docs/en/configuration.md) | Settings, embedding models, generation, and hardware |
+| [Operations](docs/en/operations.md) | Maintenance, synchronization, backfills, and troubleshooting |
+| [Testing](docs/en/testing.md) | Test suites, fixtures, CI, and live checks |
+| [Benchmarking](docs/en/benchmarking.md) | Evaluation datasets, commands, and recorded results |
 
-Documentation entry points: [English](docs/en/README.md) and
-[Ukrainian](docs/ua/README.md).
+The [documentation index](docs/en/README.md) links to additional references and
+design notes. Planned work is tracked separately in the [roadmap](docs/en/roadmap.md).
 
-## Status and scope
-
-Semidex has working indexing, Qdrant storage, hybrid retrieval, structural
-navigation, MCP tools, Ask APIs, Full/Lite composition boundaries, and
-external retrieval benchmarks. It is not yet a production-ready hosted
-assistant platform. Authentication for public API exposure, multi-tenancy,
-finished end-user UX, uniform structural parsing across all formats, OCR, and
-image understanding remain outside the shipped MVP.
-
-Claims about retrieval quality are tied to the recorded benchmark datasets and
-profiles; Semidex does not claim general superiority over other RAG systems.
-See the [roadmap](docs/en/roadmap.md) for the current snapshot and exit gates.
-
-## License and acknowledgements
+## License
 
 Semidex is available under the [MIT License](LICENSE).
 
-The project is developed with disclosed AI assistance from Claude and OpenAI
-Codex. Product direction, architectural decisions, review, testing, and final
-responsibility remain with the author.
+Developed with AI assistance from Claude and OpenAI Codex. Product direction,
+architecture, review, testing, and final responsibility remain with the author.

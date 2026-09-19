@@ -1,271 +1,219 @@
 # Architecture
 
-semidex has three runtime surfaces:
+This page describes **Full semidex**: the local-first document indexer, MCP
+retrieval server, and Admin/application server in this repository. Full supports
+local inference and optional cloud providers. Semidex Lite is a separate
+cloud-only distribution of selected shared components.
 
-- **Indexer** - writes documents into Qdrant.
-- **MCP server** - exposes retrieval tools to external AI agents, which decide
-  how and when to search.
-- **Admin/application server** - operates collections and hosts the
-  versioned Ask HTTP/SSE runtime for grounded answers
-  (`POST /api/v1/ask`).
+## Runtime surfaces
 
-They share the same provider, configuration, retrieval, and Qdrant core. The
-dashboard is a reference client for Ask, not the integration boundary for
-websites, bots, or other applications. The target public contract and staged
-integration scope are defined in
-[Ask application runtime](../design/ask-application-runtime.md).
+| Surface | Entry point | Responsibility |
+| --- | --- | --- |
+| Indexer | `npm run index` → `src/indexer/index-full.js` | Parse source files, build context and optional tags, embed, and write Qdrant points |
+| MCP server | `npm run mcp` → `src/mcp/server.js` | Read-only retrieval and navigation tools over stdio for external agents |
+| Admin/application server | `npm run admin` → `src/admin/bootstrap.js` | Browser dashboard, collection operations, jobs, settings, Search and Ask APIs |
+| Operational CLIs | `sync`, `doctor`, `backfill:tags`, `key` | Synchronization, diagnostics, metadata maintenance, and integration keys |
 
-## Pipeline
-
-```text
-Documents (md, pdf, docx, epub, txt, ...)
-  |
-  +- [1] Chunk          - structure-aware: headings -> sentences -> boundary check
-  +- [2] Contextualize  - LLM writes a 1-2 sentence summary per chunk
-  +- [3] Tag            - optional payload tags (TAG_GEN=1 or backfill)
-  +- [4] Embed + Upsert - dense vector + sparse vector -> Qdrant point
-       |
-       v
-  Qdrant collection
-  (dense, sparse, text, section, tags, context, source_file)
-       |
-       +--> MCP tools --> external AI agent controls retrieval
-       |
-       +--> Ask runtime --> generation provider --> grounded answer + citations
-                              |
-                              +--> dashboard reference client
-                              +--> future website, bot, and application clients
-```
-
-Multi-file indexing runs generation, tagging, and embedding through a
-device-aware bounded scheduler that overlaps stages across files only when
-each stage's compute resource is independently verified — the scheduler
-itself is provider-agnostic by construction, since every provider exposes
-its resource placement through a uniform capability contract rather than
-the scheduler branching on provider identity; see the
-[pipeline redesign doc](../design/pipeline-redesign-and-deterministic-chunking.md)
-for the full design and invariant.
-
-The MCP path is the shipped agent-tooling surface. The Integration API —
-`POST /api/v1/search` (Qdrant-only retrieval) and `POST /api/v1/ask`/
-`POST /api/v2/ask` (SSE streaming, native provider system instructions,
-grounded prompt assembly, citations, and refusal behavior across both the
-Ollama and Gemini `GenerationProvider` implementations) — is versioned,
-stateless, provider-neutral, and bearer-key authenticated (per-key
-collection and operation scopes, per-key rate limiting shared across all
-three endpoints, and, for Ask specifically, a spend/token budget ceiling —
-see `docs/security/integration-api-auth-design-note.md` and the security
-audit's §12e/§12m/§12n). It is still **not** intended for direct exposure to
-the public Internet without your own reverse proxy/backend in front of it —
-see [Ask application runtime](../design/ask-application-runtime.md),
-[docs/ask-api-v1-contract-2026-07-28.md](../ask-api-v1-contract-2026-07-28.md),
-and `packages/lite/README.md`'s "JS client" section for the recommended
-integration path (a zero-dependency client, `semidex-lite/client`, covering
-all three endpoints).
-
-Markdown files always parse through an AST instead (unconditional, not
-configurable): tables, code blocks, and checklists become typed structural
-chunks, phase 2 uses deterministic context (heading path + structural
-carryover, no LLM calls), and a separate `skeleton_nav` point layer is
-written for the `qdrant_get_skeleton*` navigation tools. Non-Markdown formats
-still use the legacy chunker. See
-[chunking-quality.md](chunking-quality.md#skeleton-first-chunking-and-structural-carryover).
-
-## Qdrant Data Model
-
-semidex uses Qdrant as its primary retrieval index and storage backend. All
-Qdrant access goes through the adapter in `src/core/qdrant/` (stable facade:
-`src/core/qdrant.js`), backed by the official `@qdrant/js-client-rest` SDK.
-The adapter separates concerns: `client.js` (lazy SDK client + env),
-`store.js` (network operations), `payload.js` (pure helpers), `schema.js`
-(canonical vector schema and payload indexes). The client is created lazily
-on the first network call: importing the module does not require
-`QDRANT_URL`, so offline consumers can import it safely. Read operations use
-a 30 s timeout and writes 60 s, matching the pre-SDK wrapper. Indexer, MCP
-tools, sync, and benchmarks never call the SDK directly — only through this
-adapter, which centralizes future Qdrant-native decisions (aliases,
-snapshots, richer query APIs) in one place.
-
-- **Collection**: Represents a single semidex knowledge base.
-- **Point**: Represents exactly one indexed chunk from a document.
-- **Named Vectors**: Each point stores two distinct vectors:
-  - `dense`: Captures semantic meaning for paraphrase and conceptual search.
-  - `sparse`: Captures exact lexical tokens for keyword matching.
-- **Payload Schema**: In addition to vectors, Qdrant stores a JSON payload for each point (containing the raw `text`, LLM `context`, `section`, `source_file`, `tags`, `links` (Wikilink targets from source), `chunk_index`, `total_chunks`, `file_hash`, and provider metadata). This payload is crucial because it provides all the text and metadata the MCP server needs to answer queries without reading files from disk.
-- **Payload Indexes**: To efficiently filter searches by specific attributes, Qdrant relies on payload indexes. semidex requires indexes on `source_file` (keyword), `tags` (keyword), `chunk_index` (integer), plus `point_kind`, `node_type`, `node_id`, and `node_path` (keyword) for skeleton navigation and structural-node lookup. `npm run index` creates all of them for new collections; `npm run sync` ensures them on existing ones.
-- **Reindexing**: Changing the embedding providers (`denseProvider`, `sparseProvider`), embedding models (`denseModel`), embedding schema version, or `vectorSize` fundamentally alters the vector schema. Because query vectors must perfectly match stored point vectors, any such change requires a full collection reindex. Conversely, changes to a `file_hash` trigger an automatic reindex of only the affected file.
-- **Deterministic Point IDs**: Every point ID is derived from `uuidv5(collection + source_file + chunk_index + embeddingSchemaVersion)`. This makes every upsert idempotent — reindexing the same logical chunk overwrites the existing point rather than inserting a new one, preventing duplicate accumulation across repeated indexing runs. `file_hash`, tags, context, and model names are intentionally excluded from the ID formula so that content changes overwrite in place without orphaning the old point. After each file is indexed, any trailing points whose `chunk_index` exceeds the new chunk count are deleted to handle files that shrank between indexing runs.
-- **Embedding Profile (native collection metadata)**: A collection's embedding identity — dense/sparse provider, model, vector name, dimensions, distance, and execution mode — is stored as native Qdrant collection metadata (`CollectionInfo.config.metadata`, Qdrant v1.16+), under a dedicated top-level key `semidex_embedding_profile`. This makes the collection portable: the profile survives deleting `config.json`, moving machines, or reconnecting to a remote cluster, because it travels with the collection itself rather than a local file. A sibling key, `semidex_indexing_state`, holds mutable operational fields (`indexingSchemaVersion`, `chunkingSchemaVersion`) that change on ordinary indexer upgrades — kept as a separate top-level key specifically so an indexing-state update can never touch the embedding profile, and vice versa, relying on Qdrant's documented shallow top-level metadata merge. Written by `src/indexer/run.js` at the end of every successful indexing run (best-effort — a failure to write it never fails the run itself, since the per-point payload fields `chunking_schema_version`/`indexing_schema_version` remain the authoritative per-file record regardless). The profile is **write-once**: once a collection has a valid profile, `src/core/storage/qdrant-adapter.js`'s `setEmbeddingProfile()` refuses to overwrite it — there is no override parameter. `config.json` is demoted to a local cache, rebuilt by `npm run sync` from native metadata and never consulted to resolve an existing collection's identity. See [configuration.md](configuration.md#embedding-profile-native-qdrant-metadata) for the full portability/migration contract and [operations.md](operations.md) for recovery procedures.
-  - **Known SDK caveat**: the installed `@qdrant/js-client-rest` (`1.18.0`)'s high-level `client.createCollection()` wrapper silently drops a `metadata` field passed in the request body — confirmed against a live Qdrant Cloud v1.17.1 cluster. `src/core/qdrant/store.js`'s `createCollection()` works around this by calling the SDK's low-level `client.api().createCollection()` fetch wrapper directly (`client.api()` takes no argument — it always returns the same flat generated fetch-client object regardless), which passes the request body through unfiltered — so collection creation and metadata write happen in a single atomic request, never a two-phase create-then-update that could leave an empty, profile-less collection behind if the process dies in between. This is a client-library workaround only: Qdrant's server-side `createCollection` API has natively accepted a `metadata` field since v1.16.0.
-- **Qdrant Cloud Inference execution (`qdrant-cloud`, "Semidex Lite")**: an embedding profile's `execution` field can be `qdrant-cloud` instead of `client` — both dense and sparse vectors are then computed server-side by Qdrant Cloud's Inference API (`intfloat/multilingual-e5-small` dense, `qdrant/bm25` sparse; typed catalog in `src/core/embedding-profile/qdrant-cloud-models.js`), never by local ONNX/Ollama. Indexing (`embedForIndexCloud()`, `src/core/embeddings.js`) and search (`buildCloudQueryInputs()`, `src/core/embedding-profile/qdrant-cloud-catalog.js`) both send `{text, model}` inference descriptors — never real vector arrays — as the `dense`/`sparse` fields of a point's `vector` object or a Query API `prefetch[].query`; the existing `buildQdrantVectorSchemaFromProfile()` (`src/core/storage/qdrant-adapter.js`) needed no changes, since it already derives the full Qdrant vector schema (distance, sparse presence, modifier) from the profile alone, independent of execution mode. `runHybridSearch()` (`src/core/retrieval/search.js`) branches on execution mode itself — the storage adapter's `searchHybridVectors()`/`searchHybridInference()` methods are both storage-only and never decide whether to embed locally, keeping the provider-neutral storage boundary intact; MCP search, Admin Search, and Ask all share this one retrieval path. Before every cloud embed call, `checkEmbedInputFits()` re-tokenizes the exact assembled `context+text` string against the real target model's tokenizer (cached per-model tokenizer files under the same `models/` cache ONNX uses, never the model's inference weights, downloaded via an atomic temp-file-then-rename so a partial download can never be mistaken for a complete cache) — this is intentionally a real tokenizer count, not the cheaper `heuristicTokenCount()` char/4 estimate, since that estimate can understate token counts for non-English text or dense identifiers badly enough to let an over-long input through undetected. If the assembled string doesn't fit, `fitContextToBudget()` first tries to reserve room by trimming `context` (never the chunk body — silently shortening indexed content is forbidden) via a real-tokenizer binary search, and the check retries once with the shortened context; only when the chunk body alone still doesn't fit does indexing raise a typed, non-silent rejection (`EmbeddingInputTooLongError`). The same tokenizer-backed check gates search queries too (`runHybridSearch()`'s cloud branch, no trim — a query has no separate context to shorten). `validateEmbeddingProfile()` (`src/core/embedding-profile/schema.js`) additionally rejects any profile whose dense and sparse lanes declare different `execution` values, since every runtime path branches on `dense.execution` alone and assumes the sparse lane agrees. Availability for a `qdrant-cloud` lane is a two-tier state machine mirroring the existing ONNX cached-vs-verified precedent: a routine, cheap reachability+auth check (`checkQdrantReachable()`) can only ever report "reachable, unverified," never "available" — proving inference itself works requires the adapter's provider-neutral `probeInference()` capability, which runs one real, minimal round-trip against a disposable collection and is only ever invoked by an explicit Admin UI action ("Test Cloud Inference"), never routine browsing.
-
-## Phase 1 - Chunk
-
-The parser tries to preserve document structure:
-
-- Markdown headings and sections are respected.
-- Body text styled as a heading by Word/pandoc artifacts is kept as content.
-- Oversized sections fall back to sentence splitting.
-- Short split fragments inside a section are deterministically merged using
-  `MIN_CHUNK_TOKENS`; headed sections are not merged across boundaries.
-- Token-budgeted overlap (`CHUNK_OVERLAP_TOKENS=80` default) is applied after
-  deterministic chunk finalization. The overlap is taken from the previous chunk's
-  body and included inside `MAX_CHUNK_TOKENS`, so the overlap itself never pushes
-  a chunk over the limit. Normal splittable content stays within `MAX_CHUNK_TOKENS`;
-  unsplittable blocks (dense checklists, code blocks, tables with no sentence
-  boundaries) may still exceed it and are a known limitation. Overlap is reset at
-  section boundaries so it does not leak content from one heading into another.
-  When `CHUNK_OVERLAP_TOKENS=0` the legacy sentence-based overlap
-  (`OVERLAP_SENTENCES`) is used instead.
-- Very short `.txt` files are preserved instead of being dropped.
-
-### Format-specific behavior
-
-Markdown is the primary input format and has the strongest structural fidelity.
-Other formats are best-effort ingestion paths: they rely on text extraction or
-third-party conversion before entering the Markdown-oriented chunking pipeline.
-
-| Format | Parser | Section headings | Notes |
-|--------|--------|-----------------|-------|
-| `.md` | Native | Preserved | Wikilinks, frontmatter, heading hierarchy |
-| `.txt` | Native (sentence-based) | None | Plain sentence splitting with overlap |
-| `.pdf` | `@opendocsg/pdf2md` → Markdown | Recovered from PDF text layer | See below |
-| `.docx`, `.odt`, `.epub`, `.html`, `.htm`, `.rtf` | pandoc → Markdown | Preserved if pandoc can extract them | pandoc converts to Markdown first |
-
-**PDF ingestion:** `@opendocsg/pdf2md` converts PDF to Markdown, then the same `parseMarkdown` path used for `.md` files processes the output. Headings (H1–H6) found in the Markdown become `section` values on chunks. PDFs with a proper text layer (digitally created) typically yield good section coverage. Scanned or image-only PDFs produce weak or no structure; chunks from those files will have `section: ""`. Pandoc does not support PDF as an input format.
-
-Important environment variables:
-
-- `MAX_CHUNK_TOKENS` (default `512`)
-- `MIN_CHUNK_TOKENS` (default `160`)
-- `CHUNK_OVERLAP_TOKENS` (default `80`; token-budgeted, included in MAX)
-- `OVERLAP_SENTENCES` (legacy fallback when `CHUNK_OVERLAP_TOKENS=0`)
-
-## Phase 2 - Contextualize
-
-A chunk extracted from a document is often meaningless without its surroundings —
-a code snippet, a rule, or a number that makes sense on the page but loses its
-meaning when isolated. The vector computed from such a fragment is just as
-meaningless, and no amount of search tuning can recover what was never encoded.
-
-The fix: before embedding, the local LLM reads the chunk and writes a 1-2 sentence
-summary of what it means in the document. That summary is prepended to the raw text
-before the embedding is computed, so the vector represents the chunk's meaning, not
-just its surface tokens. The summary is also stored separately in the `context`
-payload field and returned to the agent alongside the raw text.
-
-Example:
+The indexer and MCP server do not require the Admin server to be running. All
+three surfaces use the same collection embedding profiles and Qdrant backend.
+The dashboard is an application client; external integrations use the versioned
+HTTP contracts rather than depending on dashboard routes.
 
 ```text
-It must not exceed 512 bytes.
+Source files
+  ├─ Markdown → AST → skeleton + structural content → deterministic context
+  └─ Other formats → extraction/conversion → legacy chunks → context
+                              │
+                         optional tags
+                              │
+                 dense + sparse embedding → Qdrant
+                                              │
+                       shared hybrid retrieval + content assembly
+                         ├─ MCP → external agent controls retrieval
+                         ├─ Search API → application consumes evidence
+                         └─ Ask v1/v2 → generation → answer + citations
+
+Application → Agent v3 → model step → requested tool calls
+     └─ executes tools and submits results for the next model step
 ```
 
-Without context, this is ambiguous. With contextualization it becomes:
+## Composition and provider boundaries
 
-```text
-The session token in the auth module must not exceed 512 bytes.
-```
+Composition roots construct concrete capabilities and pass them to shared
+services. The Full indexer, Admin server, and MCP server select their own local
+and cloud capabilities; ONNX sessions are owned by capability instances rather
+than a shared process-wide model singleton.
 
-This approach was developed independently as part of semidex's core design.
-Anthropic published a similar technique under the name "Contextual Retrieval" in
-September 2024, reporting a ~49% reduction in retrieval failures — which validates
-the direction without being the source of it.
+| Area | Role |
+| --- | --- |
+| `src/shared/` | Edition-neutral indexing, embedding orchestration, Admin APIs and UI |
+| `src/core/` | Storage contracts and Qdrant adapter, retrieval, content assembly, embedding profiles, Ask/Agent runtimes, auth and settings; also some local reranking/generation modules |
+| `src/local/` | Ollama clients, ONNX embedding/tagging and runtime management, Full-only Admin features |
+| `src/cloud/` | Qdrant Cloud Inference and Gemini implementations and provider probes |
+| `src/indexer/`, `src/admin/`, `src/mcp/` | Runtime entry points and composition wiring |
 
-## Phase 3 - Tag
+The directory split does not mean every module under `src/core/` is edition
+neutral. Lite's package build validates its import closure and excludes local
+implementations and Full-only entry points. Full includes both local and cloud
+paths; selecting a cloud provider is optional.
 
-Tags are optional payload metadata. They are disabled by default because they do
-not affect normal hybrid retrieval: dense/sparse vectors are built from
-`context + text`, not from tags.
+### Embedding and generation are separate choices
 
-Enable tags during indexing with `TAG_GEN=1`, or generate them later with:
+| Capability | Full implementations |
+| --- | --- |
+| Dense embeddings | Ollama, local BGE-M3 ONNX, Qdrant Cloud Inference |
+| Sparse embeddings | Hashed lexical fallback with Ollama; neural sparse BGE-M3 with ONNX; profile-selected cloud sparse model |
+| Grounded answer generation | Ollama or Gemini |
+| Agent tool calling | Gemini capability; unsupported backends return `capability_unavailable` |
 
-```bash
-COLLECTION=my-docs npm run backfill:tags
-```
+Query embedding must match the collection's stored profile. Generation can be
+configured independently of embeddings. With local Qdrant, Ollama and ONNX,
+document processing can stay local; configuring cloud embedding or generation
+sends the corresponding text to that provider.
 
-Tags are useful when a workflow depends on `qdrant_list_tags`,
-`qdrant_find_by_tag`, tag-filtered `qdrant_search`, or manual collection audits.
+## Indexing pipeline
 
-## Phase 4 - Embed + Upsert
+The shared orchestrator is `src/shared/indexer/run.js`. It discovers supported
+files, applies `.semidexignore`, resolves the collection profile, checks required
+providers, and processes files through a bounded pipeline. Device/resource
+identities determine which compute stages can overlap safely.
 
-For each chunk, semidex embeds:
+Always set `COLLECTION` when invoking the indexer. A file hash and indexing /
+chunking schema metadata determine whether an unchanged file can be skipped.
+Changed files are replaced using deterministic point identities, with obsolete
+content cleaned up. `PRUNE_STALE=1` removes deleted or renamed sources and must
+only be used against the full source root.
 
-```text
-context + "\n\n" + text
-```
+### Parsing and context
 
-Each Qdrant point stores:
+| Input | Processing | Structural identity |
+| --- | --- | --- |
+| `.md` | Markdown AST, headings, typed tables/code/checklists, skeleton-aware chunking | Skeleton navigation and content node IDs |
+| `.txt` | Plain-text/legacy chunking | Chunk indices, without skeleton node identity |
+| `.pdf` | PDF-to-Markdown extraction, then legacy chunking | No skeleton node identity |
+| `.docx`, `.odt`, `.rtf`, `.epub`, `.html`, `.htm` | Pandoc conversion, then legacy chunking | No skeleton node identity |
 
-- `dense` named vector
-- `sparse` named vector
-- raw `text`
-- `context`
-- `section`
-- `source_file`
-- `tags`
-- `links`
-- `chunk_index`
-- `total_chunks`
-- `file_hash`
-- provider metadata
+Markdown always uses the skeleton path. Context comes from heading ancestry
+and structural carryover; it does **not** require an LLM summary per chunk.
+Navigation summaries are separate and can optionally use an LLM. The converted
+Markdown text of a PDF or Word file does not make that source a skeleton file.
+Conversion fidelity depends on the source text and structure; scanned PDFs have
+no built-in OCR guarantee.
 
-## Phase 5 - Link (removed)
+Other formats retain the legacy context path, including LLM-generated context
+or `CONTEXT_MODE=deterministic`. Optional tags (`TAG_GEN=1`) support discovery
+and filtering; normal hybrid retrieval does not require them. Tags can also be
+backfilled after indexing.
 
-Indexing-time semantic link building has been removed. The planned replacement is query-time scoped global search across selected collections. See `docs/en/roadmap.md` for the design direction.
+Embedding normally combines the contextual text with the raw chunk body.
+Cloud model budgets use the target model's tokenizer. The pipeline can split
+oversized content into budget-aware chunks and trim contextual prefixes; it
+must not silently truncate a chunk body to make an embedding request fit.
+See [chunking quality](chunking-quality.md) and [configuration](configuration.md).
 
-## What Is Stored vs What the Agent Sees
+## Storage and collection identity
 
-What lives in Qdrant for each point:
+Qdrant is the live retrieval source of truth. Retrieval reads indexed text and
+metadata from Qdrant rather than reopening the original files. The storage
+contract lives in `src/core/storage/`; the SDK-backed implementation is in
+`src/core/qdrant/`, re-exported through `src/shared/core/qdrant.js`.
 
-| Field | Stored in | Used for |
-|-------|-----------|----------|
-| `dense` vector | named vector | semantic similarity search |
-| `sparse` vector | named vector | lexical keyword search |
-| `text` | payload | returned to agent as the raw chunk text |
-| `context` | payload | returned to agent as the LLM summary of this chunk |
-| `section`, `source_file`, `tags` | payload | filtering, reranking, agent display |
-| `links` | payload | Wikilink targets parsed from the source Markdown |
-| `chunk_index`, `total_chunks` | payload | context window expansion |
-| `file_hash`, provider metadata | payload | skip-unchanged detection, reindex guard |
+A collection includes both retrievable content points and, for Markdown,
+`skeleton_nav` points. Navigation points provide orientation and summaries;
+they are excluded from ordinary search and are not answer evidence.
 
-### Why context + text are embedded together
+Content payloads carry raw `text`, `context`, `section`, `source_file`,
+`chunk_index`, `total_chunks`, optional `tags` and source `links`, file hashes,
+and provider/schema metadata. Skeleton content adds node identity and
+structural fields. The collection's profile specifies named dense/sparse
+vectors, dimensions, distance, model and execution mode. Required payload
+indexes are centralized in `src/core/qdrant/schema.js`, including `parent_id`
+for section-to-content lookup.
 
-At index time, the embedding input is:
+Stable chunk UUIDs derive from collection, normalized source path, chunk index,
+and embedding schema version. Structural/navigation nodes use their own node
+identity scheme. This supports repeatable upserts without accumulating a new
+copy of every chunk on each run.
 
-```
-context + "\n\n" + text
-```
+Embedding identity is stored in native collection metadata under
+`semidex_embedding_profile`. Mutable indexing versions live separately under
+`semidex_indexing_state`. The profile is immutable once valid: changing the
+embedding model/provider/schema requires a deliberate reindex, not editing a
+local dimension field. `config.json` is a rebuildable local cache; `npm run sync`
+reconciles collection information and required indexes.
 
-The LLM-generated `context` is a 1-2 sentence summary of what the chunk means in
-the larger document. Embedding it together with the raw `text` means the vector
-represents the chunk's **meaning**, not just its surface words.
+For local/client execution, semidex sends vector arrays to Qdrant. For
+`qdrant-cloud` execution, it sends model/text descriptors and Qdrant performs
+inference. Both paths share the same storage and retrieval contracts.
 
-This matters for sparse or ambiguous chunks. A code snippet like:
+## Retrieval and evidence assembly
 
-```js
-super(name, salary)
-```
+`src/core/retrieval/search.js` owns hybrid-search orchestration for MCP, Admin
+Search, the Search API and Ask. It resolves the stored embedding profile,
+embeds the query or builds cloud inference inputs, excludes navigation points,
+and combines dense/sparse retrieval through reciprocal rank fusion. MCP adds
+its optional deterministic or cross-encoder reranking after shared retrieval.
+An RRF score is a ranking value, not a confidence probability.
 
-has almost no searchable words on its own. Its context summary — "calls the
-superclass constructor in a Manager subclass" — makes the dense vector findable
-by natural language queries like "how to call a parent class constructor".
+Agents can navigate the skeleton, search for evidence, then expand a hit with
+`qdrant_get_chunk`. For Markdown content with a valid `node_id`,
+`qdrant_get_content` assembles bounded section/file context with continuation
+cursors. Tables, code and checklists retain authoritative raw content at their
+structural position. `qdrant_get_node` retrieves an individual original entity.
+Legacy collections without node identity need reindexing before anchored
+content assembly is available.
 
-At query time, the search query is embedded with the same provider and matched
-against these combined vectors. The agent receives both `context` and `text` as
-separate payload fields, so it can read the summary and the raw content together.
+See [retrieval](retrieval.md) and [MCP tools](mcp-tools.md) for tool contracts and
+recommended search workflows.
 
-### Source of Truth
+## Ask and application-controlled agents
 
-Qdrant is the live retrieval source of truth. Use MCP tools to inspect indexed data.
+| Endpoint | Runtime behavior |
+| --- | --- |
+| `POST /api/v1/search` | Retrieval results, without answer generation |
+| `POST /api/v1/ask` | One grounded turn: retrieve evidence, assemble prompt, stream answer, validate citations/refusal |
+| `POST /api/v2/ask` | Grounded Ask with caller-supplied conversation context and bounded rewrite/compaction |
+| `POST /api/v3/ask` | Experimental application-controlled tool calling; one model step per request |
 
-## Local Models
+Ask's transport-neutral coordinators live in `src/core/ask/`; versioned route
+modules validate requests and project HTTP/SSE events. Evidence limits, token
+budgets and a shared single-flight generation gate bound work. Ask v1/v2 use
+Ollama or Gemini and retain their grounded-answer contracts.
 
-semidex is designed for local/private knowledge bases:
+Agent v3 is a separate mode. The application supplies tool schemas and
+instructions. Semidex validates model-requested calls and returns
+`requires_action`; **the application executes the tools** and continues with
+results. There is no hidden retrieval or automatic MCP execution, and external
+tool output is not treated as index-verified citation evidence.
 
-| Model/runtime | Role |
-|---------------|------|
-| `gemma3:4b` through Ollama | Context summaries; optional tags when `TAG_GEN=1` and no separate `TAG_MODEL` is set |
-| `bge-m3` through Ollama | Default dense embeddings |
-| `aapot/bge-m3-onnx` through ONNX Runtime | Dense + neural sparse multilingual embeddings |
+Continuations are principal-bound, process-local and non-durable: a server
+restart invalidates active runs. The runtime enforces per-run limits and shares
+the generation gate with Ask. Agent mode requires a tool-calling provider and
+its own `agent` authorization scope. See [Agent API v3](agent-api-v3.md),
+[Ask v1 contract](../ask-api-v1-contract-2026-07-28.md), and
+[Ask v2 design](../design/ask-v2-conversational-context.md).
 
-No document text needs to leave your machine when using local Qdrant/Ollama/ONNX.
+## Admin, configuration and security
+
+The Admin server hosts collection/document browsing, structured reading,
+search, Ask, indexing jobs, settings and provider diagnostics. The Full UI adds
+local Ollama/ONNX controls. Shared UI tokens and the `system | light | dark`
+theme contract live in `src/shared/admin/ui-src/`; theme preference stays local
+to the browser.
+
+Settings resolve through `src/core/settings/`; entry points preserve OS
+environment and `.env` provenance before applying persisted settings. Provider
+capability checks distinguish configured/reachable services from verified
+inference readiness.
+
+The server separates Admin and integration route audiences. Integration keys
+carry operation and collection scopes, with rate limits and generation token
+budgets. Host/origin checks, allowed indexing roots and audit logging cover
+additional operational boundaries. Deployments beyond loopback require the
+configured remote-access controls and an appropriate application/reverse-proxy
+boundary; the Admin server is not a general public multi-tenant service.
+
+See [operations](operations.md),
+[integration authentication](../security/integration-api-auth-design-note.md),
+and [testing](testing.md). For the source map, see
+[project structure](project-structure.md).

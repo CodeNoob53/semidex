@@ -1,6 +1,14 @@
 # MCP Tools
 
-The MCP server is the reader side of semidex. It lets an AI agent query indexed collections without reading whole files.
+The MCP server is the read-only agent interface to Full semidex. Its 12 tools
+query indexed collections without loading whole files into an agent's context.
+Run it over stdio with `npm run mcp`, or configure an MCP client to launch
+`node /absolute/path/to/semidex/src/mcp/server.js`. Indexing and maintenance
+belong to the CLI and Admin UI, not MCP.
+
+MCP search uses the target collection's embedding profile: Ollama, local BGE-M3
+ONNX, or Qdrant Cloud Inference. The [HTTP Search and Ask APIs](features.md#integrate-through-http)
+are separate integration surfaces; the stdio server is not an HTTP MCP endpoint.
 
 ## Registering in Claude Code
 
@@ -84,8 +92,9 @@ qdrant_search(...)
   evidence.
 - Skeleton summaries remain navigation-only evidence; a navigation node can
   never be used as an `anchor_node_id`.
-- Legacy collections without skeleton node identity cannot use
-  `qdrant_get_content` — reindex to get skeleton node identity.
+- Collections without skeleton node identity cannot use `qdrant_get_content`.
+  Reindex Markdown sources to add that identity. Non-Markdown inputs still use
+  the legacy chunker; reindexing those inputs alone does not create a skeleton.
 
 See the Tool Reference below for the full parameter list.
 
@@ -162,7 +171,10 @@ Before answering from retrieved evidence, verify that the evidence matches the q
 
 If retrieved evidence refers to a different scope than the query, state the mismatch explicitly and decline to answer.
 
-Do not use absolute RRF score as a confidence threshold. All RRF scores in a result set fall in a narrow range (~0.016–0.033); ranking within the set is meaningful, but the absolute value is not.
+Do not use absolute RRF score as a confidence threshold. Scores around
+0.016–0.033 are common near the top with the default `RRF_K=60`, but are not a
+guaranteed range. Lower ranks, configured RRF constants, dense-only compatibility,
+and optional reranking change score interpretation. Verify the source evidence.
 
 Raw/unstructured corpus chunks may contain distractor values, stale config, or commented-out examples adjacent to correct values. Use `is_match: true` to identify the retrieved chunk; read it critically before forming an answer.
 
@@ -198,22 +210,16 @@ Raw/unstructured corpus chunks may contain distractor values, stale config, or c
 
 ## Search Mode
 
-`qdrant_search` always uses **hybrid dense+sparse RRF** — both dense semantic
-and sparse lexical vectors are queried and fused by Reciprocal Rank Fusion. This
-is the only available mode today.
+`qdrant_search` exposes one search contract: hybrid retrieval using the collection's
+embedding profile. Dense and sparse candidates are fused with RRF when both legs
+are configured. The local-vector path retains a narrowly scoped dense-only
+fallback for older collections missing a sparse vector name; cloud profiles can
+also omit sparse inference.
 
-A `search_mode` opt-in parameter is planned (Stage 2) but not yet implemented:
-
-| Value | Behavior | When to use |
-|-------|----------|-------------|
-| `"hybrid"` (default) | Dense + sparse RRF fusion | Everything: technical, config, exact-token, multilingual queries |
-| `"dense_mmr"` (planned) | Dense-only Qdrant MMR, no sparse | Exploratory queries needing source diversity; not for exact recall |
-
-**Do not use `dense_mmr` for technical or config queries.** Dense-only retrieval
-skips the sparse leg entirely — env var names, function names, field names, and
-other exact identifiers are not reliably matched without lexical weighting.
-Benchmark results show `dense_mmr` reduces duplicate source rate but trades off
-Recall@1 (−4.8pp for ONNX at all tested diversity values).
+There is no `search_mode` argument. Dense MMR and ColBERT experiments remain
+benchmark-only. Optional deterministic and cross-encoder reranking run after
+candidate retrieval in MCP and are disabled by default. They do not apply to
+HTTP Search or Ask. See [retrieval](retrieval.md) for settings and limitations.
 
 ## Search Filters
 

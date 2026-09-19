@@ -1,136 +1,71 @@
 # Testing
 
-semidex uses the built-in Node.js test runner (`node:test`) for unit tests.
-No test framework dependency is required — this matches the project's
-minimal-dependency philosophy. Requires Node ≥ 20.16 (declared in
-`package.json` `engines`; raised from 18.17 for `pdfjs-dist`'s
-`>=20.16.0 || >=22.3.0` requirement, the strictest floor among current
-dependencies — `@google/genai` itself only requires >=20.0.0).
+This guide covers the full semidex checkout: indexing, retrieval, MCP, the admin UI, and the Search/Ask APIs. Tests use Node's built-in `node:test` runner. The declared Node.js minimum is 20.16; CI uses the current LTS release.
 
-## Test Tiers
+## Everyday checks
 
-| Tier | Command | Needs services | Runs in CI |
-|------|---------|----------------|------------|
-| Unit tests | `npm test` | No | Yes, every push/PR |
-| Offline smoke | `npm run smoke` | No | Yes, every push/PR |
-| Live smoke | `npm run smoke:retrieval-live` etc. | Qdrant (+ Ollama) | No |
-| Benchmarks | `npm run bench:*` | Qdrant + models | No |
+After installing dependencies with `npm ci`, run the same main checks as CI:
 
-Unit tests are the target home for all pure-logic assertions. The offline
-smoke suite (`src/smoke/`) predates the unit tests and is being migrated
-incrementally (see the migration plan below); until migration completes, both
-suites run in CI.
+```sh
+npm run admin:build
+npm test
+npm run smoke
+```
 
-## Running
+`npm test` first runs `typecheck:lite-client`, then runs `tests/unit/**/*.test.js` with one test file at a time and a 512 MB V8 heap limit per process. The type check validates the shared public client contracts even when working on Full. These checks need no running Qdrant or generation service. Some HTTP tests start temporary loopback servers; “offline” does not mean “no sockets.” Tokenizer-dependent cases can use an existing local cache or skip when it is absent.
 
-```bash
-npm test                # all unit tests
-npm run test:watch      # watch mode
-npm run test:coverage   # with the built-in coverage reporter
+| Check | Command | Requirements and scope |
+|---|---|---|
+| Main automated suite | `npm test` | Pure logic, injected adapters/providers, temporary files, and local HTTP tests |
+| Offline smoke | `npm run smoke` | Broad provider, indexing, chunking, skeleton, and MCP regression checks; optional cached-tokenizer checks |
+| Full UI build | `npm run admin:build` | Builds the Full admin assets; verifies bundling, not browser interaction |
+| Watch / coverage | `npm run test:watch` / `npm run test:coverage` | Same unit-test glob; these commands do not run the `pretest` type check |
+| Ask v2 conversation integration | `node --test tests/integration/ask-v2-conversation-flow.integration.test.js` | Real local HTTP/SSE client and server with stub storage, embeddings, and generation |
+| Real tokenizer integration | `npm run test:integration:onnx-tokenizer` | Explicit opt-in; may download BGE-M3 tokenizer files from Hugging Face; uses a fake ONNX session, not the full model |
+| Live retrieval checks | `npm run smoke:retrieval-live` and related scripts | Live Qdrant and the configured embedding provider; may index fixtures |
+| Retrieval quality evaluation | `npm run bench:custom50` | Existing benchmark collection and real embeddings; see [Benchmarking](benchmarking.md) |
 
-# single file
+The files under `tests/integration/` are outside the `npm test` glob. A passing main suite therefore does not imply they ran. Likewise, `accept:lite-release-live` is a separate Lite release workflow, not Full acceptance coverage.
+
+## What the test base covers
+
+| Location | Main responsibilities |
+|---|---|
+| `tests/unit/core/` | Provider and embedding-profile resolution, storage adapters, retrieval, settings, generation, Ask coordination, evidence/citations, agent runtime, and API contracts |
+| `tests/unit/indexer/` | Parsing and chunking, skeleton structure, payloads, summaries, tags, and indexing behavior |
+| `tests/unit/mcp/` | Tool behavior, navigation, bounded content retrieval, formatting, and windows |
+| `tests/unit/admin/` | Admin API routes, jobs, collection/reader behavior, Ask streaming, UI logic, and theme behavior |
+| `tests/unit/security/` | Authentication and collection authorization, request/audience boundaries, CSRF/CORS, secrets, egress, path containment, and spending/rate limits |
+| `tests/unit/architecture/`, `local/`, `lite/` | Module boundaries, local capabilities, edition isolation, and shared behavior |
+| `tests/unit/examples/`, `scripts/`, `tests/types/` | Example clients, script helpers, and TypeScript consumer contracts |
+| `tests/integration/` | Explicit integration checks outside the default test glob |
+| `src/smoke/` | Additional offline regression checks across the indexing/retrieval pipeline |
+| `benchmarks/` | Live retrieval and performance experiments plus their fixtures and historical reports |
+
+Treat these as coverage areas, not a promise that every path is tested. The HTTP tests use controlled dependencies; they do not establish real model quality, Qdrant compatibility for every deployment, or browser accessibility. UI/theme changes also need visual checks, contrast verification, and Full/Lite parity checks.
+
+## Focused runs
+
+```sh
 node --test tests/unit/core/point-id.test.js
-
-# filter by test name
-node --test --test-name-pattern="makePointId" "tests/**/*.test.js"
+node --test --test-name-pattern="makePointId" tests/unit/core/point-id.test.js
+npm run typecheck:lite-client
+npm run test:coverage
 ```
 
-## Layout
+Coverage uses Node's experimental built-in reporter. Prefer assertions about observable behavior and failure boundaries over a coverage percentage. Do not interpret skipped model/cache cases as passes of the real provider path.
 
-```text
-tests/
-  helpers/
-    setup.js       - hermetic env defaults; import FIRST in every test file
-  unit/
-    core/          - tests for src/core/ modules
-    indexer/       - tests for src/indexer/ modules
-    mcp/           - tests for src/mcp/ modules
-```
+## Writing tests
 
-## Conventions
+- Import `tests/helpers/setup.js` before source modules that read environment variables at import time. Tests specifically checking bootstrap behavior may intentionally omit it. The helper disables optional rerankers and supplies a fallback Qdrant URL; it is not a network sandbox and does not clear every local setting.
+- Use `node:assert/strict` and describe the behavior being protected. Keep tests beside the relevant responsibility under `tests/unit/`.
+- Inject storage, embedding, generation, clock, and transport dependencies where supported. Keep external service calls and model downloads out of the default suite.
+- Restore changed environment variables, close HTTP servers, and clean up temporary resources. File-level isolation does not replace cleanup within a test file.
+- Put tests requiring actual services or downloads behind an explicit integration or live command. State their prerequisites and any collection/file mutations.
+- Keep useful smoke assertions until equivalent coverage has actually moved; both suites remain part of CI.
 
-1. **Import `tests/helpers/setup.js` before any `src/` import.** Several src
-   modules read env at import time (e.g. `search.js` snapshots
-   `RERANK_ENABLED`). The setup module provides safe defaults so tests never
-   depend on a developer's `.env` or fail in a bare CI environment.
-   (`qdrant.js` itself no longer needs env at import time — the SDK client is
-   created lazily; `qdrant-lazy.test.js` deliberately skips setup.js to verify
-   that.)
-2. **One src module (or one behavior cluster) per test file.** Name the file
-   after the module under test: `point-id.test.js` tests `src/core/point-id.js`.
-3. **Use `node:assert/strict`.** Prefer `assert.equal` / `assert.deepEqual` /
-   `assert.match` / `assert.throws` with a regex for the error message.
-4. **Unit tests never touch the network, Qdrant, Ollama, or the model cache.**
-   Anything that needs a service or a downloaded model belongs to the live
-   smoke tier or is skipped conditionally (see the bge-m3 block in
-   `token-count.test.js` for the `t.skip()` pattern).
-5. **Env mutation is allowed but must be restored** in `beforeEach`/`afterEach`
-   (see `config-providers.test.js`). `node --test` runs each file in its own
-   process, so leakage across files is impossible — restore anyway for
-   readability.
-6. **No snapshot tests.** Assert on specific fields and invariants; the smoke
-   suite's history shows these survive refactors better.
+## CI and live verification
 
-## Migration Plan: src/smoke → tests/
+[The CI workflow](../../.github/workflows/smoke.yml) runs on pushes and pull requests on Ubuntu: dependency installation, Full admin build, `npm test`, and `npm run smoke`. It does not run live benchmarks or all standalone integration scripts.
 
-The offline smoke suite contains ~53 sections and ~1300 assertions. Migration
-is incremental: a section is migrated by porting its assertions to a
-`tests/unit/**` file, then deleting the section from `src/smoke/index.js`.
-CI keeps running both suites, so partial migration is always safe.
-
-Migrated so far:
-
-| Smoke section | Unit test |
-|---------------|-----------|
-| 03 invalid-combo-resolve | `tests/unit/core/config-providers.test.js` |
-| 08 compact-window | `tests/unit/mcp/compact-window.test.js` |
-| 16 extract-json-array | `tests/unit/indexer/extract-json-array.test.js` |
-| 23 length-bucket | `tests/unit/core/length-bucket.test.js` |
-| 28 setext-headings | `tests/unit/indexer/setext-headings.test.js` |
-| 32 deterministic-point-id | `tests/unit/core/point-id.test.js` |
-| 36 token-count (heuristic + mode resolution) | `tests/unit/core/token-count.test.js` |
-| 48 nav-filter | `tests/unit/mcp/nav-filter.test.js` |
-
-Remaining sections, in suggested order (easiest and highest-value first):
-
-**Phase 1 — pure helpers, no fixtures:** 20 colbert-math, 26
-extract-context-tags-array, 37 pipeline-primitives, 39 dynamic-overlap, 40
-colbert-guard, 52 run-num-ctx → `tests/unit/core/` and `tests/unit/indexer/`.
-
-**Phase 2 — chunking and payload logic:** 06 chunking-edge-cases, 11
-recursive-chunk-text, 13 semidex-payload, 29 semidex-ignore, 30 tag-gen-flag,
-31 empty-section, 33 duplicate-repair-helpers → `tests/unit/indexer/`.
-
-**Phase 3 — skeleton family:** 42–47, 49–51, 53–57 (parse, policy, warnings,
-chunk, payload, nav, edge cases, upsert, summaries, nav tools, get-node,
-carryover) → `tests/unit/indexer/skeleton-*.test.js` and `tests/unit/mcp/`.
-These are the largest sections; split one smoke section into several test
-files where natural.
-
-**Phase 4 — env/provider-sensitive:** 01 default-provider, 02 onnx-embed, 04
-embed-runtime-guard, 05 reindex-detection, 07 reranker-top1, 09
-stale-source-files, 12 onnx-providers, 18 validate-ollama-models, 19
-doctor-checks, 24 dml-batching-gate, 27 combined-phase, 34
-mcp-navigation-tools, 35 mcp-ux-polish, 38 tag-onnx-provider, 41
-ce-rerank-stub. These mutate env or use `withConfig`; port the `withConfig`
-helper into `tests/helpers/` when the first of them migrates.
-
-**Stays in smoke (or a future integration tier):** 14 profiler, 15
-bootstrap-docs, 17 pdf-fixture, and the tokenizer-cache-dependent half of 36 —
-they rely on local files, the model cache, or process-level side effects.
-
-When all sections are migrated, `src/smoke.js` and `src/smoke/` can be deleted
-and the `npm run smoke` script removed from CI.
-
-## Coverage
-
-`npm run test:coverage` uses Node's built-in coverage reporter
-(`--experimental-test-coverage`). Coverage of modules that require services
-(`ollama.js`, `qdrant.js`, `embeddings.js`) will stay low until an integration
-tier with mocked transports exists — do not chase coverage numbers there;
-prioritise the pure-logic modules where a regression is silent.
-
-## CI
-
-`.github/workflows/smoke.yml` runs `npm test` and `npm run smoke` on every
-push and pull request. Neither requires Qdrant, Ollama, or model downloads.
+For environment failures, start with `npm run doctor`. When validating live retrieval, use dedicated benchmark collections and inspect the selected script first: `smoke:prune-live`, for example, exercises indexing and pruning rather than a read-only search. Real model execution, GPU/provider behavior, retrieval relevance, and end-to-end generated answers require their corresponding live checks. See [Benchmarking](benchmarking.md) for reproducible quality evaluation and the limits of historical results.

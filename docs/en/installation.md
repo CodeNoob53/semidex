@@ -1,9 +1,9 @@
 # Installation
 
 This guide covers the published Semidex Lite package and the local-first
-Semidex application in this repository. Semidex is an experimental MVP; use a
-separate test collection and avoid exposing the Admin or Ask APIs directly to
-the public Internet without your own authentication and authorization layer.
+Semidex application in this repository. Semidex is an experimental MVP. Admin
+binds to loopback by default; integration Search and Ask routes use scoped bearer
+keys. See [capabilities](features.md) for the current interface boundaries.
 
 ## Choose an edition
 
@@ -167,6 +167,21 @@ COLLECTION=my-docs ONNX_EMBED=1 npm run index -- ./docs
 Markdown automatically uses skeleton-first structural chunking. Tags and LLM
 summaries are optional. Do not mix embedding providers or incompatible vector
 schemas in one collection.
+
+### Configure HTTP integration access
+
+Full Semidex provides scoped bearer keys for the integration Search and Ask
+APIs. Create one using the same environment and application home as the server:
+
+```bash
+npm run key -- add --name my-app --collection my-docs --operation search --operation generate
+```
+
+Store the returned token in your application backend and send it in the
+`Authorization: Bearer <token>` header. Without a usable key store, integration
+routes return `503 integration_auth_not_configured`; Admin routes remain
+available locally. Agent API v3 requires its own `agent` operation scope.
+See [capabilities](features.md) and the [Agent API contract](agent-api-v3.md).
 
 ### Connect an MCP client
 

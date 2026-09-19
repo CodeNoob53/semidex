@@ -42,8 +42,11 @@ The route is on the **integration** surface and needs a key scoped to the
 `agent` operation — deliberately **not** `generate`:
 
 ```bash
-semidex-lite key add --name my-agent --collection "*" --operation agent
+npm run key -- add --name my-agent --collection "*" --operation agent
 ```
+
+This command targets Full Semidex from the repository root. For the separate
+Lite package, use `semidex-lite key add` with the same options.
 
 Agent mode hands the caller control of the model's system instructions and
 the tool surface it may request. That is materially wider authority than
@@ -58,7 +61,7 @@ receive `403` from `/api/v3/ask`. There is no in-place widening by design.
 Create a new key with the scopes you actually want:
 
 ```bash
-semidex-lite key add --name my-agent --collection "*" --operation generate --operation agent
+npm run key -- add --name my-agent --collection "*" --operation generate --operation agent
 ```
 
 ## Request
