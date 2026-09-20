@@ -153,14 +153,32 @@ roughly 53 round-trips. Nothing in this repo uses facet today.
 
 So S3 splits into:
 
-- **S3a (backend):** add `lastIndexedAt` to the indexing-state allow-list,
-  builder and validator; write it from the indexer's single existing
-  `setIndexingState()` call site (already best-effort, already once per
-  successful run). Add a facet-backed `countSourceFiles()` to the store and
-  expose `fileCount` + `lastIndexedAt` on the collection detail contract.
-- **S3b (UI):** promote documents / freshness / readiness on Collection
-  Home; demote the Overview table's `Points` / vector schema / embedding
-  profile columns behind a disclosure.
+- **S3a (backend):** ✅ Done (`786a829`). `lastIndexedAt` in the
+  indexing-state allow-list/builder/validator, written from the indexer's
+  single existing `setIndexingState()` call site; facet-backed
+  `countSourceFiles()` in the store; `fileCount` + `lastIndexedAt` on the
+  collection **detail** contract.
+- **S3b (UI):** ✅ Done. Both fields extended to the **list** endpoint too
+  (`lastIndexedAt` is free there — it comes off the `getCollectionInfo`
+  call `listCollections` already makes; `fileCount` adds one facet per
+  collection, fanned out by the existing `Promise.all`: measured 406ms for
+  all 22 local collections end to end). Collection Home leads its fact
+  chips with documents and freshness. The Overview table now reads
+  **Collection name · Documents · Last indexed · Search**, with `Points` /
+  `Vector schema` / `Embedding profile` / `Provider / model` moved behind a
+  "Show technical details" toggle — reachable in one click, never deleted.
+
+Two notes from doing it:
+
+- `Points` was deliberately **not** renamed. One Qdrant point is not always
+  one chunk, so a friendlier label would be a less true one — the fix is to
+  stop leading with the number, not to rename it.
+- Unknown is rendered as unknown. `fileCount: null` reads "documents
+  unknown" (never "0 documents" — an empty collection and a failed count
+  are different states), and a missing `lastIndexedAt` reads "unknown"
+  (never "never indexed" — collections indexed before S3a are fully
+  searchable). Shared `shared/ui/freshness.js` so Overview and Collection
+  Home cannot drift in how they say it.
 
 Storing a source path is deliberately left out for now: it would put an
 absolute filesystem path into Qdrant metadata readable by anyone with

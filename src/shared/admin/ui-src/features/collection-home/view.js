@@ -36,6 +36,7 @@ import { validateCollectionDetailResponse } from '../../shared/api/contracts/col
 import { createStatusBadge } from '../../shared/ui/status-badge.js';
 import { createLiveRegion } from '../../shared/ui/live-region.js';
 import { createLoadingState, createEmptyState, createErrorState } from '../../shared/ui/states.js';
+import { formatLastIndexed, exactIndexedAt, formatDocumentCount } from '../../shared/ui/freshness.js';
 import { getExpandedCollection, setExpandedCollection } from '../../state.js';
 import { refreshSidebarList } from '../../sidebar.js';
 import { applySearchStateFromUrl, initSearchPanel, syncSearchStateFromUrl } from '../../search.js';
@@ -169,10 +170,23 @@ function chip(text) {
 
 function factChips(detail) {
   const chips = [];
+  // Phase 5 S3b: documents lead, because "how much is in here?" is a
+  // question about source material, not about storage granularity. Chunks
+  // stay (they are what retrieval actually ranks) but follow.
+  chips.push(chip(formatDocumentCount(detail.fileCount)));
   // chunkCount (server-side, nav-points excluded), never pointCount — same
   // reasoning as collection-view.js's collectionFactChips(): pointCount
   // includes skeleton_nav points and would overstate real content.
   chips.push(chip(`${Number(detail.chunkCount ?? 0).toLocaleString('en-US')} chunks`));
+
+  // Freshness. Rendered as its own chip rather than buried in Details
+  // because "is this current?" is one of the five questions this screen
+  // exists to answer. An unknown value says so plainly — see
+  // formatLastIndexed's own note on why that is not "never".
+  const indexedChip = chip(`indexed ${formatLastIndexed(detail.lastIndexedAt)}`);
+  const exact = exactIndexedAt(detail.lastIndexedAt);
+  if (exact) indexedChip.title = `Last indexed ${exact}`;
+  chips.push(indexedChip);
 
   const denseProvider = detail.provider?.denseProvider;
   if (denseProvider) {

@@ -36,6 +36,7 @@ import { createStatusBadge } from '../../shared/ui/status-badge.js';
 import { createLiveRegion } from '../../shared/ui/live-region.js';
 import { createLoadingState, createEmptyState, createErrorState } from '../../shared/ui/states.js';
 import { createDataTable } from '../../shared/ui/table.js';
+import { formatLastIndexed, exactIndexedAt, formatDocumentCount } from '../../shared/ui/freshness.js';
 
 // Bounded list (design plan §5.1: "active + recent operations (bounded
 // list)") — provisional (design plan §11.6), no measured value exists yet
@@ -70,6 +71,7 @@ const SHELL_HTML = `
     </div>
     <div class="collection-toolbar"><label class="collection-filter-label" for="ov-filter">Find a collection</label>
       <input class="q-input collection-filter" id="ov-filter" type="search" placeholder="Filter by collection name…" autocomplete="off" aria-controls="ov-collections">
+      <button type="button" class="btn-ghost ov-technical-toggle" id="ov-technical-toggle" aria-controls="ov-collections" aria-expanded="false">Show technical details</button>
     </div>
     <div class="ov-banner" id="ov-collections-banner" hidden></div>
     <div class="panel-body" id="ov-collections"></div>
@@ -96,6 +98,7 @@ export function mount(host, _params = {}) {
     operations: host.querySelector('#ov-operations'),
     collectionsBanner: host.querySelector('#ov-collections-banner'),
     collections: host.querySelector('#ov-collections'),
+    technicalToggle: host.querySelector('#ov-technical-toggle'),
   };
   const live = createLiveRegion();
   host.appendChild(live.el);
@@ -122,13 +125,27 @@ export function mount(host, _params = {}) {
   };
   filter.addEventListener('input', applyFilter, { signal: view.signal });
 
+  // Phase 5 S3b: storage/implementation columns are one click away, not
+  // gone. Per-view state (not persisted): the default surface is the
+  // deliberate one, so every visit starts from the question-shaped view.
+  let showTechnical = false;
+
   const renderCollectionsUi = () => { renderCollectionsPanel(els, live, {
     phase: collectionsPhase,
     collections,
     error: collectionsError,
     status: getStatus(),
     retry: () => loadCollections(),
+    showTechnical,
   }); applyFilter(); };
+
+  const technicalToggle = els.technicalToggle;
+  technicalToggle.addEventListener('click', () => {
+    showTechnical = !showTechnical;
+    technicalToggle.setAttribute('aria-expanded', String(showTechnical));
+    technicalToggle.textContent = showTechnical ? 'Hide technical details' : 'Show technical details';
+    renderCollectionsUi();
+  }, { signal: view.signal });
 
   // ── status strip: storage + generation + edition, from the shared
   // shell-owned status store — never a second poller (design plan §8.3,
@@ -380,6 +397,9 @@ function classifyCollections({ phase, collections: rows, status }) {
 
 function renderCollectionsPanel(els, live, state) {
   const result = classifyCollections(state);
+  // The toggle only means anything when there is a table under it — a
+  // loading/empty/error panel must not offer to reveal columns of nothing.
+  if (els.technicalToggle) els.technicalToggle.hidden = result.kind !== 'ready';
 
   if (result.kind === 'loading') {
     els.collections.replaceChildren(createLoadingState('Loading collections…'));
@@ -417,9 +437,16 @@ function renderCollectionsPanel(els, live, state) {
   // re-register delegated listeners for no reason). A genuinely new fetch
   // (initial load, Retry, a later poll tick) always hands in a fresh array
   // from JSON.parse, so real data changes still rebuild.
-  if (els.lastRenderedCollections !== state.collections) {
-    els.collections.replaceChildren(createCollectionsTable(state.collections));
+  // showTechnical joins the cache key: toggling it must rebuild the table
+  // even though the underlying array is identity-unchanged, which the
+  // collections-only check above would otherwise skip.
+  if (els.lastRenderedCollections !== state.collections
+    || els.lastRenderedShowTechnical !== state.showTechnical) {
+    els.collections.replaceChildren(
+      createCollectionsTable(state.collections, { showTechnical: state.showTechnical }),
+    );
     els.lastRenderedCollections = state.collections;
+    els.lastRenderedShowTechnical = state.showTechnical;
   }
   renderCollectionsBanner(els.collectionsBanner, result.banners);
   const count = state.collections.length;
@@ -491,15 +518,57 @@ function providerText(provider) {
   return parts.length ? parts.join(' · ') : '—';
 }
 
-function createCollectionsTable(collections) {
+// Phase 5 S3b. The default columns answer "what is in this collection, is
+// it current, and can I search it?" — the questions someone opening
+// Overview actually has. `Points`, `Vector schema` and `Embedding profile`
+// are storage/implementation facts: still exactly one click away (see
+// showTechnical below), never deleted, just no longer the first thing the
+// screen says. Renaming `Points` to something friendlier was considered and
+// rejected: one Qdrant point is not always one chunk, so a nicer label
+// would be a less true one.
+const DEFAULT_COLUMNS = [
+  { label: 'Collection name', key: 'name' },
+  { label: 'Documents', numeric: true, render: (c) => formatDocumentCount(c.fileCount) },
+  {
+    label: 'Last indexed',
+    render: (c) => {
+      const span = document.createElement('span');
+      span.textContent = formatLastIndexed(c.lastIndexedAt);
+      const exact = exactIndexedAt(c.lastIndexedAt);
+      if (exact) span.title = `Last indexed ${exact}`;
+      return span;
+    },
+  },
+  // Readiness, phrased as the capability rather than the mechanism: the
+  // embedding-profile state is what actually decides whether search works,
+  // so it stays visible by default — just not under an implementation name.
+  { label: 'Search', render: (c) => createStatusBadge(profileTone(c.embeddingProfileState), searchReadinessLabel(c.embeddingProfileState)) },
+];
+
+const TECHNICAL_COLUMNS = [
+  { label: 'Points', numeric: true, render: (c) => Number(c.pointCount ?? 0).toLocaleString('en-US') },
+  { label: 'Vector schema', render: (c) => createStatusBadge(schemaTone(c.vectorSchema), c.vectorSchema) },
+  { label: 'Embedding profile', render: (c) => createStatusBadge(profileTone(c.embeddingProfileState), c.embeddingProfileState) },
+  { label: 'Provider / model', mono: true, render: (c) => providerText(c.provider) },
+];
+
+// 'valid' is the only state in which retrieval genuinely works; every other
+// state is a real problem, and the technical columns name which one.
+const SEARCH_READINESS_LABEL = {
+  valid: 'ready',
+  missing: 'not configured',
+  invalid: 'failed',
+  schema_mismatch: 'failed',
+  unsupported_schema_version: 'failed',
+};
+
+function searchReadinessLabel(embeddingProfileState) {
+  return SEARCH_READINESS_LABEL[embeddingProfileState] ?? 'unknown';
+}
+
+function createCollectionsTable(collections, { showTechnical = false } = {}) {
   return createDataTable({
-    columns: [
-      { label: 'Collection name', key: 'name' },
-      { label: 'Points', numeric: true, render: (c) => Number(c.pointCount ?? 0).toLocaleString('en-US') },
-      { label: 'Vector schema', render: (c) => createStatusBadge(schemaTone(c.vectorSchema), c.vectorSchema) },
-      { label: 'Embedding profile', render: (c) => createStatusBadge(profileTone(c.embeddingProfileState), c.embeddingProfileState) },
-      { label: 'Provider / model', mono: true, render: (c) => providerText(c.provider) },
-    ],
+    columns: showTechnical ? [...DEFAULT_COLUMNS, ...TECHNICAL_COLUMNS] : DEFAULT_COLUMNS,
     rows: collections,
     getRowKey: (c) => c.name,
     onActivateRow: (name) => { location.hash = `#/c/${encodeURIComponent(name)}`; },

@@ -504,9 +504,31 @@ export function createQdrantStorageAdapter({ storeOverrides = {} } = {}) {
               sparseProvider: embeddingProfile.profile.embedding.sparse?.provider ?? null,
             }
           : { denseProvider: null, denseModel: null, sparseProvider: null };
+        // Phase 5 S3b: the same two "is this collection useful and current?"
+        // facts getCollection() reports, so the Overview list can lead with
+        // them instead of with storage internals.
+        //
+        // lastIndexedAt is free here — it comes out of the `info` object
+        // already fetched above, no extra round trip. fileCount costs one
+        // facet call per collection, fanned out by the same Promise.all
+        // that already fans out getCollectionInfo: measured at ~307ms for
+        // all 22 local collections in parallel. Best-effort per collection
+        // (null, never 0) so one unreachable collection cannot fail the
+        // whole list.
+        const indexingState = extractIndexingState(info);
+        let fileCount = null;
+        try {
+          fileCount = await store.countSourceFiles(name);
+        } catch {
+          fileCount = null;
+        }
         return {
           name,
           pointCount: info.points_count ?? 0,
+          fileCount,
+          lastIndexedAt: indexingState.state === 'valid'
+            ? (indexingState.indexingState.lastIndexedAt ?? null)
+            : null,
           vectorSchema: classifyVectorSchema(info.config?.params?.vectors ?? {}),
           provider,
           embeddingProfileState: embeddingProfile.state,

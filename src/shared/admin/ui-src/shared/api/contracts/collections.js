@@ -4,6 +4,7 @@
 // that builds every element of the `collections` array:
 //
 //   { collections: [ { name: string, pointCount: number,
+//     fileCount: number|null, lastIndexedAt: string|null,
 //     vectorSchema: string, provider: { denseProvider: string|null,
 //     denseModel: string|null, sparseProvider: string|null },
 //     embeddingProfileState: string, description: string|null } ] }
@@ -22,6 +23,10 @@ function contractError(message) {
   return new ApiError({ kind: 'contract', message });
 }
 
+function isNullableNumber(value) {
+  return value === null || (typeof value === 'number' && Number.isFinite(value));
+}
+
 function isNullableString(value) {
   return value === null || typeof value === 'string';
 }
@@ -35,6 +40,17 @@ function validateCollectionShape(col, path) {
   }
   if (typeof col.pointCount !== 'number' || !Number.isFinite(col.pointCount)) {
     throw contractError(`${path}.pointCount must be a finite number`);
+  }
+  // Phase 5 S3b. Optional keys: a server predating them omits both, which
+  // reads back as undefined and passes — an older backend paired with a
+  // newer UI must keep working. null means "not known" (the facet call
+  // failed, or the collection was last indexed before lastIndexedAt
+  // existed), never zero/epoch.
+  if (col.fileCount !== undefined && !isNullableNumber(col.fileCount)) {
+    throw contractError(`${path}.fileCount must be a finite number or null`);
+  }
+  if (col.lastIndexedAt !== undefined && !isNullableString(col.lastIndexedAt)) {
+    throw contractError(`${path}.lastIndexedAt must be a string or null`);
   }
   if (typeof col.vectorSchema !== 'string' || col.vectorSchema === '') {
     throw contractError(`${path}.vectorSchema must be a non-empty string`);

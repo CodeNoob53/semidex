@@ -1258,6 +1258,10 @@ textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent)
 .collection-toolbar { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border-subtle); }
 .collection-filter-label { font-size: var(--font-size-md); color: var(--text-secondary); flex: none; }
 .collection-filter { max-width: 420px; background: var(--surface-panel); }
+/* Phase 5 S3b: reveals the storage/implementation columns. Pushed to the
+   end of the toolbar — it is an escape hatch, not a primary control. */
+.ov-technical-toggle { margin-left: auto; flex: none; white-space: nowrap; }
+.ov-technical-toggle[hidden] { display: none; }
 .collection-match-count { color: var(--text-secondary); font-weight: 400; white-space: nowrap; font-size: var(--font-size-md); }
 #ov-collections { padding: 0; }
 #ov-collections .state-box { margin: var(--space-5); }

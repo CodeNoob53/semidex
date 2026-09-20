@@ -79,6 +79,8 @@ function detail(overrides = {}) {
     name: 'my-docs',
     pointCount: 99,
     chunkCount: 90,
+    fileCount: 7,
+    lastIndexedAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
     semidexManaged: true,
     hasSkeleton: true,
     warnings: [],
@@ -142,6 +144,9 @@ describe('Collection Home v2 — ready state', () => {
     assert.match(header.querySelector('.col-header-desc').textContent, /A library of internal API reference docs\./);
     assert.match(header.querySelector('.col-header-facts').textContent, /90 chunks/);
     assert.match(header.querySelector('.col-header-facts').textContent, /bge-m3-onnx/);
+    // Phase 5 S3b: documents and freshness are default-surface facts.
+    assert.match(header.querySelector('.col-header-facts').textContent, /7 documents/);
+    assert.match(header.querySelector('.col-header-facts').textContent, /indexed 3 hours ago/);
     const detailsEl = header.querySelector('details.advanced-panel');
     assert.ok(detailsEl);
     assert.equal(detailsEl.hasAttribute('open'), false, 'Details must be collapsed by default');

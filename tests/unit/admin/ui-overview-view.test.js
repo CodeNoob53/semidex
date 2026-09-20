@@ -40,6 +40,8 @@ function collection(overrides = {}) {
   return {
     name: 'my-docs',
     pointCount: 12,
+    fileCount: 4,
+    lastIndexedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
     vectorSchema: 'named',
     provider: { denseProvider: 'ollama', denseModel: 'bge-m3', sparseProvider: null },
     embeddingProfileState: 'valid',
@@ -477,8 +479,8 @@ describe('Overview v2 — leak soak (mount/dispose ×20)', () => {
 // dense provider-model columns, delegated row activation, the "Index a
 // folder" action, and the full loading/ready/empty/error/
 // known-storage-down-unavailable/partial-degraded state set). ────────────
-describe('Overview v2 — Collections panel: richer table (name/points/vector schema/embedding profile/provider)', () => {
-  it('renders a table with all 5 columns, and shows "—" for a collection with no dense provider/model', async () => {
+describe('Overview v2 — Collections panel: question-shaped table, technical columns behind a toggle (Phase 5 S3b)', () => {
+  it('leads with documents/freshness/search-readiness, and keeps storage internals out of the default view', async () => {
     const host = makeHost();
     globalThis.fetch = routedFetch({
       ...baseStubs(),
@@ -493,17 +495,76 @@ describe('Overview v2 — Collections panel: richer table (name/points/vector sc
     const table = host.querySelector('#ov-collections table.data');
     assert.ok(table, 'a collections table must render once data resolves');
     assert.match(table.textContent, /my-docs/);
-    assert.match(table.textContent, /named/);
-    assert.match(table.textContent, /valid/);
-    assert.match(table.textContent, /ollama/);
-    assert.match(table.textContent, /bge-m3/);
-    assert.match(table.textContent, /—/, 'a collection with no dense provider/model must render an em-dash placeholder');
+
     const headers = [...table.querySelectorAll('th')].map((th) => th.textContent);
     assert.ok(headers.some((h) => /name/i.test(h)));
-    assert.ok(headers.some((h) => /points/i.test(h)));
+    assert.ok(headers.some((h) => /documents/i.test(h)), 'documents (source files) is the "how much is in here" figure');
+    assert.ok(headers.some((h) => /last indexed/i.test(h)), 'freshness must be answerable without opening the collection');
+    assert.ok(headers.some((h) => /search/i.test(h)), 'retrieval readiness stays on the default surface');
+
+    // The storage/implementation trio is deliberately NOT in the default
+    // view — it is one click away via the toggle, never deleted.
+    assert.ok(!headers.some((h) => /points/i.test(h)), 'Points is a storage concept, not a default-surface answer');
+    assert.ok(!headers.some((h) => /vector schema/i.test(h)));
+    assert.ok(!headers.some((h) => /embedding profile/i.test(h)));
+    dispose();
+  });
+
+  it('reveals the storage/implementation columns on demand, and hides them again', async () => {
+    const host = makeHost();
+    globalThis.fetch = routedFetch({
+      ...baseStubs(),
+      '/api/collections': jsonResponse(200, { collections: [collection()] }),
+    });
+    const { dispose } = mountOverview(host);
+    await settle(6);
+
+    const toggle = host.querySelector('#ov-technical-toggle');
+    assert.ok(toggle, 'the technical-details escape hatch must exist');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+
+    toggle.click();
+    let headers = [...host.querySelectorAll('#ov-collections th')].map((th) => th.textContent);
+    assert.ok(headers.some((h) => /points/i.test(h)), 'Points must be reachable, not deleted');
     assert.ok(headers.some((h) => /vector schema/i.test(h)));
     assert.ok(headers.some((h) => /embedding profile/i.test(h)));
     assert.ok(headers.some((h) => /provider/i.test(h)));
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.ok(headers.some((h) => /documents/i.test(h)), 'the default columns stay; technical ones are added alongside');
+
+    toggle.click();
+    headers = [...host.querySelectorAll('#ov-collections th')].map((th) => th.textContent);
+    assert.ok(!headers.some((h) => /points/i.test(h)), 'toggling off must rebuild the table despite an identity-unchanged rows array');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    dispose();
+  });
+
+  it('hides the technical toggle when there is no table under it', async () => {
+    const host = makeHost();
+    globalThis.fetch = routedFetch({
+      ...baseStubs(),
+      '/api/collections': jsonResponse(200, { collections: [] }),
+    });
+    const { dispose } = mountOverview(host);
+    await settle(6);
+    assert.equal(host.querySelector('#ov-technical-toggle').hidden, true,
+      'an empty panel must not offer to reveal columns of nothing');
+    dispose();
+  });
+
+  it('reports an unknown document count and freshness honestly, never as 0 or a fabricated date', async () => {
+    const host = makeHost();
+    globalThis.fetch = routedFetch({
+      ...baseStubs(),
+      '/api/collections': jsonResponse(200, {
+        collections: [collection({ fileCount: null, lastIndexedAt: null })],
+      }),
+    });
+    const { dispose } = mountOverview(host);
+    await settle(6);
+    const text = host.querySelector('#ov-collections table.data').textContent;
+    assert.match(text, /documents unknown/, 'a failed count must not render as "0 documents"');
+    assert.match(text, /unknown/, 'a collection indexed before freshness was recorded reports unknown, not "never"');
     dispose();
   });
 
@@ -531,6 +592,10 @@ describe('Overview v2 — Collections panel: richer table (name/points/vector sc
     });
     const { dispose } = mountOverview(host);
     await settle(6);
+    // provider/model now lives behind the technical toggle (Phase 5 S3b),
+    // so reveal it — the escaping guarantee must hold there just as it did
+    // when the column was on the default surface.
+    host.querySelector('#ov-technical-toggle').click();
     assert.equal(host.querySelectorAll('script').length, 0);
     assert.match(host.querySelector('#ov-collections').textContent, /<script>/);
     dispose();
