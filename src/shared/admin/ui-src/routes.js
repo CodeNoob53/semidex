@@ -39,6 +39,11 @@ export function currentRoute(hash = location.hash || '#/') {
   m = path.match(/^#\/c\/(.+)$/);
   if (m) return { view: 'collection-home', name: decodeURIComponent(m[1]), ...(search && { search }) };
   if (path === '#/index') return { view: 'index' };
+  // Phase 5 S2: Activity is a first-class destination, not only the
+  // operation modal's contents. Flat (no params) — the view reads
+  // everything it shows from the shared operation-store, which polls
+  // independently of routing.
+  if (path === '#/activity') return { view: 'activity' };
   // Phase 4A.5b: the global runtime-settings screen — distinct `view` value
   // ('global-settings') from collection settings ('settings' above), so
   // router.js/sidebar.js's active-state logic never conflates the two.

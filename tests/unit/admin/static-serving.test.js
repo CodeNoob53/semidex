@@ -36,8 +36,11 @@ describe('static UI serving', () => {
       assert.ok(bodyMatch, 'index.html must have a <body> tag');
       const body = bodyMatch[1];
       assert.match(body, /<header class="topbar">/, 'topbar must be present in the raw served HTML');
-      assert.match(body, /<nav class="sidebar">/, 'sidebar must be present in the raw served HTML');
-      assert.match(body, /<main class="main" id="main">/, 'main content root must be present in the raw served HTML');
+      // Attribute-tolerant: these elements have since gained id/aria/tabindex
+      // attributes (responsive nav + skip-link a11y). What this guards is
+      // that the shell is SERVER-RENDERED, not its exact attribute list.
+      assert.match(body, /<nav class="sidebar"[^>]*>/, 'sidebar must be present in the raw served HTML');
+      assert.match(body, /<main class="main"[^>]*id="main"[^>]*>/, 'main content root must be present in the raw served HTML');
       assert.match(body, /id="health-lamp"/);
       assert.match(body, /id="collection-list"/);
       // The templates (delete modal, search result, chunk card, job row,

@@ -8,6 +8,7 @@ import { currentRoute } from './routes.js';
 import { mount as mountOverview } from './features/overview/view.js';
 import { mount as mountCollectionHome } from './features/collection-home/view.js';
 import { mount as mountReader } from './features/reader/view.js';
+import { mount as mountActivity } from './features/activity/view.js';
 
 export { currentRoute };
 
@@ -54,6 +55,7 @@ export async function route() {
   });
   else if (r.view === 'collection-home') currentView = mountCollectionHome(main, { name: r.name });
   else if (r.view === 'index') await renderIndexingView(main);
+  else if (r.view === 'activity') currentView = mountActivity(main);
   else currentView = mountOverview(main, {});
   // Re-run after the branch above resolves: the sidebar's skeleton-tree/
   // file-list rows for the target collection render asynchronously

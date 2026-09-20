@@ -41,6 +41,13 @@ describe('router — currentRoute() (ui-src/router.js source, evaluated behavior
     assert.deepEqual(currentRoute(''), { view: 'overview' });
   });
 
+  it('parses the Activity route (Phase 5 S2) without shadowing a collection named "activity"', () => {
+    const { currentRoute } = loadRouterHelper();
+    assert.deepEqual(currentRoute('#/activity'), { view: 'activity' });
+    // #/c/activity is still a collection — the flat route must not capture it.
+    assert.deepEqual(currentRoute('#/c/activity'), { view: 'collection-home', name: 'activity' });
+  });
+
   it('decodes a URI-encoded Cyrillic collection name', () => {
     const { currentRoute } = loadRouterHelper();
     const r = currentRoute(`#/c/${encodeURIComponent('Основи Node.js')}`);

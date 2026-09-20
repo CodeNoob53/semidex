@@ -1054,6 +1054,12 @@ td.actions { text-align: right; }
   color: var(--text-muted); margin-bottom: 6px;
 }
 .op-history-list { list-style: none; margin: 0; padding: 0; max-height: 160px; overflow-y: auto; }
+/* Phase 5 S2: route out of the dialog into the full Activity page. Sized
+   to the 24x24 WCAG 2.2 target minimum via padding, not a bare inline link. */
+.op-modal-activity-link {
+  display: inline-block; margin-top: 10px; padding: 4px 2px;
+  font-size: var(--font-size-md); color: var(--accent);
+}
 .op-history-row {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 4px; border-radius: var(--radius-sm); cursor: pointer; font-size: var(--font-size-md);

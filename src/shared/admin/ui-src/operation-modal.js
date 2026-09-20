@@ -116,6 +116,11 @@ export function mountOperationModal(host) {
   host.appendChild(frag);
 
   $('#op-modal-close').addEventListener('click', closeOperationModal);
+  // Phase 5 S2: the modal is now one surface among two. Following its link
+  // into Activity must dismiss it — otherwise the dialog stays open on top
+  // of the very page it just navigated to (the hash change alone does not
+  // close it, since the modal lives outside #main and survives routing).
+  $('#op-modal-activity-link')?.addEventListener('click', closeOperationModal);
   $('#op-modal-backdrop').addEventListener('click', (e) => {
     if (e.target.id === 'op-modal-backdrop') closeOperationModal();
   });
