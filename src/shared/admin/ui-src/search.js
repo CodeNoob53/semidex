@@ -98,6 +98,7 @@ export function initSearchPanel(name) {
     <form class="search-form" id="search-form" autocomplete="off">
       <div class="search-main-row">
         <input type="text" id="q-input" class="q-input"
+          aria-label="Search collection documents"
           placeholder="Ask a question about this collection…">
         <button type="submit" class="btn-amber" id="q-submit">Search</button>
       </div>
@@ -107,8 +108,7 @@ export function initSearchPanel(name) {
       </span>
       <div class="q-recent" id="q-recent" hidden></div>
     </form>
-    <div id="search-status" class="empty">Results are retrieval evidence — real indexed chunks with scores.
-      The sidebar tree is navigation only.</div>
+    <div id="search-status" class="empty">Find source evidence in your documents. Open a result to read it in context, or use the sidebar to browse.</div>
     <div id="search-results"></div>
     <button type="button" class="mini-btn" id="search-show-more" hidden>Show more</button>`;
 

@@ -57,20 +57,27 @@ const PROFILE_TONE = { valid: 'ok', missing: 'warn', invalid: 'fail', schema_mis
 // for its static partial). Every dynamic value below is appended as a real
 // DOM node/text, never concatenated into this string.
 const SHELL_HTML = `
-  <h1 class="view-title">Overview</h1>
-  <p class="view-sub">Is this instance working, and what is running?</p>
-  <div class="ov-banner" id="ov-banner" hidden></div>
-  <div class="grid-2">
-    <div class="panel"><div class="panel-head">Status</div><div class="panel-body" id="ov-status"></div></div>
-    <div class="panel"><div class="panel-head">Active &amp; recent operations</div><div class="panel-body" id="ov-operations"></div></div>
+  <div class="page-heading">
+    <div><p class="eyebrow">Your workspace</p><h1 class="view-title">Overview</h1>
+    <p class="view-sub">Explore your knowledge. Find a collection or bring in something new.</p></div>
+    <a class="btn-amber" href="#/index" id="ov-index-cta">Create a collection</a>
   </div>
-  <div class="panel">
+  <div class="ov-banner" id="ov-banner" hidden></div>
+  <section class="panel collections-panel" aria-label="Collections">
     <div class="panel-head">
-      <span>Collections</span>
-      <a class="btn-amber" href="#/index" id="ov-index-cta">Index a folder</a>
+      <div><h2 class="panel-title">Collections</h2><p class="panel-description">Open a collection to search and read its documents.</p></div>
+      <span class="collection-match-count" id="ov-filter-count" aria-live="polite"></span>
+    </div>
+    <div class="collection-toolbar"><label class="collection-filter-label" for="ov-filter">Find a collection</label>
+      <input class="q-input collection-filter" id="ov-filter" type="search" placeholder="Filter by collection name…" autocomplete="off" aria-controls="ov-collections">
     </div>
     <div class="ov-banner" id="ov-collections-banner" hidden></div>
     <div class="panel-body" id="ov-collections"></div>
+    <p class="collection-no-match" id="ov-no-match" hidden>No matching collections. Try a different name.</p>
+  </section>
+  <div class="grid-2 overview-secondary">
+    <div class="panel"><div class="panel-head">System status</div><div class="panel-body" id="ov-status"></div></div>
+    <div class="panel"><div class="panel-head">Recent activity</div><div class="panel-body" id="ov-operations"></div></div>
   </div>
 `;
 
@@ -101,13 +108,27 @@ export function mount(host, _params = {}) {
   let collections = [];
   let collectionsError = null;
 
-  const renderCollectionsUi = () => renderCollectionsPanel(els, live, {
+  const filter = host.querySelector('#ov-filter');
+  const applyFilter = () => {
+    const query = filter.value.trim().toLocaleLowerCase();
+    const rows = [...els.collections.querySelectorAll('tr[data-row-key]')];
+    let matches = 0;
+    for (const row of rows) {
+      row.hidden = !row.dataset.rowKey.toLocaleLowerCase().includes(query);
+      if (!row.hidden) matches++;
+    }
+    host.querySelector('#ov-filter-count').textContent = rows.length ? `${matches} of ${rows.length}` : '';
+    host.querySelector('#ov-no-match').hidden = !rows.length || matches > 0;
+  };
+  filter.addEventListener('input', applyFilter, { signal: view.signal });
+
+  const renderCollectionsUi = () => { renderCollectionsPanel(els, live, {
     phase: collectionsPhase,
     collections,
     error: collectionsError,
     status: getStatus(),
     retry: () => loadCollections(),
-  });
+  }); applyFilter(); };
 
   // ── status strip: storage + generation + edition, from the shared
   // shell-owned status store — never a second poller (design plan §8.3,
@@ -473,11 +494,11 @@ function providerText(provider) {
 function createCollectionsTable(collections) {
   return createDataTable({
     columns: [
-      { label: 'name', mono: true, key: 'name' },
-      { label: 'points', numeric: true, render: (c) => Number(c.pointCount ?? 0).toLocaleString('en-US') },
-      { label: 'vector schema', render: (c) => createStatusBadge(schemaTone(c.vectorSchema), c.vectorSchema) },
-      { label: 'embedding profile', render: (c) => createStatusBadge(profileTone(c.embeddingProfileState), c.embeddingProfileState) },
-      { label: 'dense provider / model', mono: true, render: (c) => providerText(c.provider) },
+      { label: 'Collection name', key: 'name' },
+      { label: 'Points', numeric: true, render: (c) => Number(c.pointCount ?? 0).toLocaleString('en-US') },
+      { label: 'Vector schema', render: (c) => createStatusBadge(schemaTone(c.vectorSchema), c.vectorSchema) },
+      { label: 'Embedding profile', render: (c) => createStatusBadge(profileTone(c.embeddingProfileState), c.embeddingProfileState) },
+      { label: 'Provider / model', mono: true, render: (c) => providerText(c.provider) },
     ],
     rows: collections,
     getRowKey: (c) => c.name,

@@ -1,0 +1,152 @@
+# Phase 5 — UX redesign research: assessment and implementation plan
+
+Assessment of the external UX/IA research report against the actual state of
+`src/shared/admin/ui-src`, and the slice order I recommend acting on it.
+
+Scope note: the report is a *strategy* document. It is right about direction
+and wrong about cost in a few specific places, because it was written against
+HTML/JS/CSS snapshots rather than the module graph. This doc records which is
+which so the sequencing is based on real code.
+
+## 1. Verdict
+
+**Accept the mental model. Reject "five top-level zones" as a P0.**
+
+The report's core claim — that the UI mirrors backend architecture
+(`points`, vector schema, embedding profile, execution provider) where it
+should mirror user questions — is correct and worth acting on. Its
+progressive-disclosure ladder (Default → Expanded → Advanced → Diagnostics)
+is a good rule and cheap to apply incrementally.
+
+Its IA proposal (Home · Knowledge · Search · Activity · Settings) is a
+larger and riskier change than the report implies, and only part of it earns
+its cost right now. See §3.
+
+## 2. What the report gets right about this codebase
+
+These are verified against the source, not taken on the report's word.
+
+**Activity is genuinely cheap to promote.** The report calls this a P0
+and assumes it is mostly an IA refactor rather than new backend concepts.
+That is correct, and the reason is that `operation-store.js` is already the
+single poller (`ACTIVE_POLL_MS`/`IDLE_POLL_MS`, subscriber set, transition
+tracking) and `operation-render.js` already exposes `renderOperationCard` /
+`updateOperationCard` / `updateOperationLog` independently of the modal.
+`operation-modal.js` is just one consumer of that pair. An Activity route
+is a third consumer of an existing store and an existing renderer — not a
+new data path.
+
+**The score-presentation critique is already half-implemented.** `search.js`
+frames score as ranking evidence rather than an absolute measure. The
+report's advice (rank first, raw score in the inspector) extends work
+already started rather than reversing it.
+
+**`configured` vs `verified` must stay distinct.** The report explicitly
+warns not to collapse these when simplifying diagnostics. Worth stating as a
+standing constraint: any Diagnostics rework keeps the distinction between a
+provider that is configured and one that answered a real probe.
+
+**Do not rename `Points` to `Chunks`.** One Qdrant point is not always one
+chunk. The report's own conclusion — hide the backend metric from the default
+surface rather than give it a friendlier but false name — is the right call
+and should be treated as binding.
+
+## 3. Where the report underestimates cost
+
+**"Five top-level zones" is three new routes, not a renaming.**
+`routes.js` today resolves: `overview`, `collection-home`, `collection`
+(reader, via `f/` and `n/` sub-routes), `settings`, `global-settings`,
+`index`. There is no Activity route and no global Search route. The report
+presents Home/Knowledge/Search/Activity/Settings as a re-labelling of
+existing navigation; in this codebase, Activity, global Search, and the
+Knowledge/Home split are all new surfaces with new mount points.
+
+`router.js` has a clean contract for adding them (dispose-then-mount, with
+`currentView` tracking and the `markActive` re-run after async mounts), so
+each is tractable — but "rework the IA" is several slices, not one.
+
+**Global Search across collections may not be backed by the API.** The
+report assumes a global retrieval playground whose scope can be one *or
+several* collections. Current search is collection-scoped
+(`initSearchPanel(name)`). Multi-collection scope is a backend question, not
+a presentation one. Treating it as P0 UI work would front-run an API
+decision. Deferred here deliberately.
+
+**`global-settings-view.js` is 1493 lines.** The report's "Settings
+capability model" (group by capability, not by provider) is a rewrite of the
+single largest module in the UI, which also owns the schema-driven
+provenance logic the report wants preserved. This is the highest-risk item
+in the whole P0 list and should go last, not early.
+
+## 4. Already in flight (uncommitted)
+
+The working tree has a slice that overlaps the report and predates it:
+responsive shell navigation (`shell-navigation.js` + test), a skip link,
+`Overview` re-pitched around collections with a filter, collection-table
+headers changed from `mono` lowercase to sentence case, and a search-status
+string rewritten from implementation framing to user framing.
+
+That work is consistent with the report's direction. Two notes:
+
+- `shell-navigation.js` registers the `.skip-link` click handler **twice**
+  (identical block, lines 6-13). Harmless at runtime — the second
+  `preventDefault`/`focus` is idempotent — but it is duplicated code and
+  should be deleted before commit.
+- The collection table still renders `Points`, `Vector schema`, and
+  `Embedding profile` as primary columns. Per §2, those are exactly the
+  columns the report argues do not belong on the default surface. The
+  sentence-case relabelling improves them without relocating them.
+
+## 5. Recommended slice order
+
+Each slice is independently shippable and leaves the app working. This
+deliberately front-loads the cheap structural wins and defers the expensive
+rewrite.
+
+**S1 — finish and commit the in-flight slice.** Remove the duplicated skip-link
+handler. Ship responsive nav + a11y as its own commit, so the redesign work
+starts from a clean tree.
+
+**S2 — Activity as a route.** Add `#/activity` to `routes.js`, mount a view
+that subscribes to `operation-store` and reuses `renderOperationCard`. Keep
+the job chip as a shortcut into it (the report agrees: keep + extend). Keep
+the modal initially; it becomes a secondary surface rather than the only
+one. Lowest risk, highest payoff — the store and renderer already exist.
+
+**S3 — Collection Overview demotion.** Move `Points` / vector schema /
+embedding profile off the default surface into a "Technical details"
+disclosure. Promote documents, freshness, source, retrieval readiness.
+No API change; presentation only.
+
+**S4 — Diagnostics hierarchy.** Reframe capability-first: `Vector storage`,
+`Embedding runtime`, `Generation`, each as diagnosis → probable cause →
+recommended action → `Show technical details`. Preserves the
+configured/verified distinction from §2. Merges the ONNX and Qdrant probe
+panels under capability headings rather than technology headings.
+
+**S5 — Add Knowledge flow.** Staged Source → Collection → Retrieval → Review.
+Move `prune stale` out of creation into the update/reindex path, where it has
+meaning. Replace the ONNX checkbox with a Local/Cloud execution choice, with
+`ONNX Runtime` as the technical detail beneath the local option.
+
+**S6 — Settings capability model.** The `global-settings-view.js` rework.
+Reuse the existing schema/provenance logic; change presentation only, per
+the report's own implementation warning. Last because it is the largest and
+the most able to break working configuration behavior.
+
+Deferred pending decisions outside the UI: global multi-collection search
+(§3), command palette, compact density mode, and anything from the report's
+P2 polish list.
+
+## 6. Standing constraints for all slices
+
+- Status vocabulary stays fixed across features: `ready`, `needs attention`,
+  `running`, `failed`, `not configured`, `configured, not verified`.
+- Status is never colour alone — icon + label + colour (WCAG 1.4.1).
+- Monospace means "machine value" (IDs, paths, raw output), not "developer
+  aesthetic".
+- Power-user data is relocated, never deleted: raw scores, model IDs,
+  provider endpoints, execution provider, provenance, schema versions, job
+  logs, chunk IDs all remain reachable via Advanced / Inspector /
+  Technical details / Diagnostics.
+- No screen presents all four disclosure levels at once.

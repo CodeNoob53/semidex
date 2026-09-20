@@ -37,6 +37,23 @@ describe('HTML hidden contract', () => {
 });
 
 describe('text contrast (WCAG AA, 4.5:1 for normal text)', () => {
+  it('primary buttons and semantic status text retain readable contrast in both themes', () => {
+    const src = css();
+    const panel = themeColors(src, '--surface-panel');
+    const foreground = themeColors(src, '--text-on-accent');
+    for (const token of ['--accent', '--accent-hover']) {
+      const background = themeColors(src, token);
+      for (const theme of ['light', 'dark']) {
+        assert.ok(contrast(foreground[theme], background[theme]) >= 4.5, `${theme}: button ${token}`);
+      }
+    }
+    for (const token of ['--accent', '--status-ok', '--status-warn', '--status-fail']) {
+      const color = themeColors(src, token);
+      for (const theme of ['light', 'dark']) {
+        assert.ok(contrast(color[theme], panel[theme]) >= 4.5, `${theme}: ${token} on panel`);
+      }
+    }
+  });
   it('--text-muted clears 4.5:1 against page and panel in both themes', () => {
     const src = css();
     const muted = themeColors(src, '--text-muted');

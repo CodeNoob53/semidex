@@ -100,8 +100,8 @@ describe('search this collection (ui-src/search.js source)', () => {
 
   it('search.js keeps evidence-vs-navigation copy', () => {
     const js = readUiSource('search.js');
-    assert.match(js, /retrieval evidence/i, 'results must be framed as evidence');
-    assert.match(js, /navigation only/i, 'sidebar tree must be framed as navigation');
+    assert.match(js, /source evidence/i, 'results must be framed as evidence');
+    assert.match(js, /sidebar to browse/i, 'sidebar tree must be framed as navigation');
   });
 
   it('still calls hideCollectionContent() before rendering results (mutual-exclusion regression guard)', () => {

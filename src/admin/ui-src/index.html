@@ -3,13 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>semidex admin</title>
+<title>Semidex · Knowledge workspace</title>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
+  <button class="nav-toggle btn-ghost" id="nav-toggle" type="button" aria-controls="workspace-navigation" aria-expanded="false">Menu</button>
   <a class="brand" href="#/" id="nav-home" aria-label="Semidex home" title="Back to overview">
     <span class="brand-bracket">[</span>semidex<span class="brand-bracket">]</span>
-    <span class="brand-sub">admin console</span>
+    <span class="brand-sub">knowledge workspace</span>
   </a>
   <div class="topbar-status" id="topbar-status">
     <button type="button" class="job-chip" id="job-chip" hidden></button>
@@ -29,7 +31,7 @@
 </header>
 
 <div class="layout">
-  <nav class="sidebar">
+  <nav class="sidebar" id="workspace-navigation" aria-label="Workspace navigation">
     <div id="collection-nav">
       <ul class="nav-list">
         <li><a href="#/" id="nav-overview">Overview</a></li>
@@ -49,7 +51,7 @@
 
   <div class="sidebar-resize-handle" id="sidebar-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
 
-  <main class="main" id="main">
+  <main class="main" id="main" tabindex="-1">
     <!-- views rendered by app.js -->
   </main>
 </div>

@@ -103,6 +103,34 @@ function mountOverview(host) {
 }
 
 describe('Overview v2 — ready state', () => {
+  it('filters collections without refetching, explains no matches, and restores the list when cleared', async () => {
+    const host = makeHost();
+    let fetches = 0;
+    globalThis.fetch = routedFetch({
+      ...baseStubs(),
+      '/api/collections': () => {
+        fetches++;
+        return jsonResponse(200, { collections: [collection({ name: 'Посібник' }), collection({ name: 'API docs' })] });
+      },
+    });
+    const { dispose } = mountOverview(host);
+    await settle(6);
+    const filter = host.querySelector('#ov-filter');
+    const rows = [...host.querySelectorAll('#ov-collections tbody tr')];
+    const apply = (value) => { filter.value = value; filter.dispatchEvent(new Event('input')); };
+    apply('  ПОСІБНИК ');
+    assert.equal(rows[0].hidden, false);
+    assert.equal(rows[1].hidden, true);
+    assert.equal(host.querySelector('#ov-filter-count').textContent, '1 of 2');
+    apply('missing');
+    assert.ok(rows.every(row => row.hidden));
+    assert.equal(host.querySelector('#ov-no-match').hidden, false);
+    apply('');
+    assert.ok(rows.every(row => !row.hidden));
+    assert.equal(host.querySelector('#ov-no-match').hidden, true);
+    assert.equal(fetches, 1);
+    dispose();
+  });
   it('renders storage/generation/edition status and a collections table once every source resolves', async () => {
     const host = makeHost();
     globalThis.fetch = routedFetch({
@@ -517,7 +545,7 @@ describe('Overview v2 — Collections panel: richer table (name/points/vector sc
     });
     const { dispose } = mountOverview(host);
     await settle(6);
-    const cell = [...host.querySelectorAll('#ov-collections td.mono')].find((td) => td.textContent === name);
+    const cell = [...host.querySelectorAll('#ov-collections td:first-child')].find((td) => td.textContent === name);
     assert.ok(cell, 'the full Cyrillic name must be present in the DOM, not truncated');
 
     const row = cell.closest('tr[data-row-key]');

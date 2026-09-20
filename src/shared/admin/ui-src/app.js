@@ -5,6 +5,7 @@
 
 import { $ } from './dom.js';
 import { initSidebarResize } from './sidebar-resize.js';
+import { initShellNavigation } from './shell-navigation.js';
 import { loadSidebar } from './sidebar.js';
 import { loadTopbar, initJobChip, initGlobalSettingsLink } from './topbar.js';
 import { route } from './router.js';
@@ -30,6 +31,7 @@ const shellView = createViewController();
 export function startAdminApp({ edition } = {}) {
   const initialTheme = initTheme();
   initSidebarResize();
+  initShellNavigation({ signal: shellView.signal });
   window.addEventListener('hashchange', route, { signal: shellView.signal });
 
   // Mounted once, at boot, outside #main — the shared operation-status
