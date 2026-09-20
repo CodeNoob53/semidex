@@ -1286,3 +1286,34 @@ describe('createQdrantStorageAdapter().probeInference — provider-neutral capab
     assert.deepEqual(result, { status: 'inference_disabled_or_model_unavailable', message: 'model not found' });
   });
 });
+
+describe('createQdrantStorageAdapter().getCollection — fileCount + lastIndexedAt (Phase 5 S3a)', () => {
+  const src = readFileSync(
+    fileURLToPath(new URL('../../../../src/core/storage/qdrant-adapter.js', import.meta.url)),
+    'utf-8',
+  );
+  const method = src.slice(src.indexOf('async getCollection('), src.indexOf('async createCollection('));
+
+  it('sources fileCount from the facet-backed store primitive, not a scroll', () => {
+    assert.match(method, /store\.countSourceFiles\(name\)/,
+      'fileCount must come from countSourceFiles (one facet request), never listSourceFiles (a full scroll)');
+    assert.match(method, /fileCount,/);
+  });
+
+  it('degrades fileCount to null instead of failing the whole detail fetch', () => {
+    // getCollection() is the cheapest existence check the adapter exposes
+    // and is called by chunks.js/assembly.js/documents.js/node.js/
+    // skeleton.js/search.js. A facet failure (an older Qdrant without the
+    // endpoint, say) must not take all of those down for a presentational
+    // number — and must not report 0, which reads as "no documents".
+    assert.match(method, /try\s*\{[\s\S]*countSourceFiles[\s\S]*\}\s*catch/,
+      'the countSourceFiles call must be wrapped in try/catch');
+    assert.match(method, /fileCount = null/, 'the failure path must yield null ("unknown"), not 0');
+  });
+
+  it('only reports lastIndexedAt from a VALID indexing state, never a fabricated date', () => {
+    assert.match(method, /lastIndexedAt:\s*indexingState\.state === 'valid'/,
+      'an invalid/missing indexing state must report null rather than reaching into unvalidated metadata');
+    assert.match(method, /indexingState\.indexingState\.lastIndexedAt \?\? null/);
+  });
+});

@@ -164,7 +164,7 @@ describe('run.js — setIndexingState() is called after a successful run (P2 fix
   it('calls storageAdapter.setIndexingState(COLLECTION, buildIndexingState(...)) before the final "Done." log line', () => {
     const doneLogIndex = src.indexOf("console.log(`\\nDone. ${files.length}");
     assert.ok(doneLogIndex > -1, 'the final Done. log line must exist');
-    const precedingBlock = src.slice(Math.max(0, doneLogIndex - 800), doneLogIndex);
+    const precedingBlock = src.slice(Math.max(0, doneLogIndex - 1400), doneLogIndex);
     assert.match(precedingBlock, /storageAdapter\.setIndexingState\(COLLECTION,\s*buildIndexingState\(\{/);
     // Topology-aware (code review, P2): indexingSchemaVersion picks between
     // the two topology-specific constants based on whether this collection's
@@ -176,9 +176,21 @@ describe('run.js — setIndexingState() is called after a successful run (P2 fix
     assert.match(precedingBlock, /chunkingSchemaVersion:\s*CHUNKING_SCHEMA_VERSION/);
   });
 
+  it('records lastIndexedAt on the same write — the collection freshness signal (Phase 5 S3a)', () => {
+    // Qdrant exposes no collection timestamp of its own (verified against
+    // 1.17: GET /collections/:name has no created_at/updated_at, and point
+    // payloads carry no time field), so this write is the ONLY source of
+    // "when was this collection last indexed". It belongs here because this
+    // is the one place that runs exactly once per successful run.
+    const doneLogIndex = src.indexOf("console.log(`\\nDone. ${files.length}");
+    const precedingBlock = src.slice(Math.max(0, doneLogIndex - 1400), doneLogIndex);
+    assert.match(precedingBlock, /lastIndexedAt:\s*new Date\(\)\.toISOString\(\)/,
+      'must record an ISO-8601 instant alongside the schema versions');
+  });
+
   it('wraps the setIndexingState call in try/catch — a metadata-write failure must never fail an otherwise-successful indexing run', () => {
     const doneLogIndex = src.indexOf("console.log(`\\nDone. ${files.length}");
-    const precedingBlock = src.slice(Math.max(0, doneLogIndex - 800), doneLogIndex);
+    const precedingBlock = src.slice(Math.max(0, doneLogIndex - 1400), doneLogIndex);
     const setIndexingStateIndex = precedingBlock.indexOf('storageAdapter.setIndexingState(');
     assert.ok(setIndexingStateIndex > -1);
     assert.match(precedingBlock, /try\s*\{\s*\r?\n\s*await storageAdapter\.setIndexingState\(/, 'setIndexingState must be the first statement inside a try block');

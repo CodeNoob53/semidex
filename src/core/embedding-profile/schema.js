@@ -251,15 +251,29 @@ export function validateEmbeddingProfile(profile) {
   return errors.length === 0 ? { valid: true } : { valid: false, errors };
 }
 
-const INDEXING_STATE_KEYS = new Set(['indexingSchemaVersion', 'chunkingSchemaVersion']);
+const INDEXING_STATE_KEYS = new Set(['indexingSchemaVersion', 'chunkingSchemaVersion', 'lastIndexedAt']);
 
 /**
  * Builds the mutable indexing-state shape:
- * { indexingSchemaVersion, chunkingSchemaVersion }
+ * { indexingSchemaVersion, chunkingSchemaVersion, lastIndexedAt? }
  * Updated freely by any indexing job — never subject to a write-once guard.
+ *
+ * lastIndexedAt (Phase 5 S3a) is an ISO-8601 UTC instant recording when an
+ * indexing run last completed. It lives here, rather than being read back
+ * off Qdrant, because Qdrant exposes no collection timestamp of any kind
+ * (verified against 1.17.1: GET /collections/:name returns status,
+ * points_count, config, payload_schema — nothing temporal) and point
+ * payloads carry no time field either. Optional: omitted rather than
+ * written as null when a caller has no timestamp to record, so a collection
+ * indexed before this field existed stays valid and simply reports
+ * "unknown" instead of a fabricated date.
  */
-export function buildIndexingState({ indexingSchemaVersion, chunkingSchemaVersion }) {
-  return { indexingSchemaVersion, chunkingSchemaVersion };
+export function buildIndexingState({ indexingSchemaVersion, chunkingSchemaVersion, lastIndexedAt }) {
+  return {
+    indexingSchemaVersion,
+    chunkingSchemaVersion,
+    ...(lastIndexedAt !== undefined && { lastIndexedAt }),
+  };
 }
 
 /**
@@ -282,6 +296,15 @@ export function validateIndexingState(state) {
 
   if (!Number.isFinite(state.indexingSchemaVersion)) errors.push('state.indexingSchemaVersion must be a number');
   if (!Number.isFinite(state.chunkingSchemaVersion)) errors.push('state.chunkingSchemaVersion must be a number');
+  // Optional (see buildIndexingState): absent is valid — a collection last
+  // indexed before this field existed must stay readable. Present-but-not-a
+  // -real-instant is not: a malformed date would surface in the UI as a
+  // confident-looking "Invalid Date" rather than an honest "unknown".
+  if (state.lastIndexedAt !== undefined) {
+    if (typeof state.lastIndexedAt !== 'string' || Number.isNaN(Date.parse(state.lastIndexedAt))) {
+      errors.push('state.lastIndexedAt must be an ISO-8601 date string when present');
+    }
+  }
 
   return errors.length === 0 ? { valid: true } : { valid: false, errors };
 }

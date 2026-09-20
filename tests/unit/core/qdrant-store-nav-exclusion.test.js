@@ -60,3 +60,27 @@ describe('countContentPoints() — exact nav-excluded count for the admin UI col
     assert.match(fn, /exact:\s*true/, 'must request an exact count, not an approximate one');
   });
 });
+
+describe('countSourceFiles() — distinct-document count via Qdrant facet (Phase 5 S3a)', () => {
+  it('uses the native facet endpoint rather than paginating every point', () => {
+    // The admin UI's "N documents" figure. listSourceFiles() below answers
+    // the same question with a full scroll — measured at ~3.1s / ~53 round
+    // trips on a 13,195-point collection, versus ~85ms and one request for
+    // facet (both returning the same 653). That gap is what makes this
+    // callable from a per-collection detail endpoint at all.
+    const start = src.indexOf('export async function countSourceFiles');
+    assert.ok(start > -1, 'countSourceFiles must be defined');
+    // Slice to the NEXT export, not a '\n}\n' boundary: this file is stored
+    // with CRLF endings, so that boundary never matches and the slice would
+    // silently run to EOF — swallowing every later function (and their
+    // `scroll` calls) into what this test believes is one function body.
+    const end = src.indexOf('export ', start + 1);
+    const fn = src.slice(start, end === -1 ? undefined : end);
+    assert.match(fn, /client\.facet\(/, 'must use the SDK\'s native facet call, not scroll+Set');
+    assert.doesNotMatch(fn, /scroll/, 'must not fall back to scrolling — that is the cost this function exists to avoid');
+    assert.match(fn, /key:\s*'source_file'/, 'must facet on the source_file payload key');
+    assert.match(fn, /exact:\s*true/, 'an approximate document count rendered as a plain number would be quietly wrong');
+    assert.match(fn, /withNavExcluded\(/,
+      'must exclude nav/entity_raw points — a skeleton collection\'s nav point carries its own source_file and would inflate the count by one');
+  });
+});

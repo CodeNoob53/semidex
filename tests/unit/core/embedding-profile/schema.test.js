@@ -243,4 +243,29 @@ describe('buildIndexingState + validateIndexingState', () => {
     assert.equal(validateIndexingState({ indexingSchemaVersion: '4', chunkingSchemaVersion: 4 }).valid, false);
     assert.equal(validateIndexingState({ indexingSchemaVersion: 4, chunkingSchemaVersion: null }).valid, false);
   });
+
+  // Phase 5 S3a — lastIndexedAt (collection freshness).
+  it('carries lastIndexedAt when given, and validates it', () => {
+    const at = '2026-09-20T10:11:12.000Z';
+    const state = buildIndexingState({ indexingSchemaVersion: 4, chunkingSchemaVersion: 4, lastIndexedAt: at });
+    assert.deepEqual(state, { indexingSchemaVersion: 4, chunkingSchemaVersion: 4, lastIndexedAt: at });
+    assert.deepEqual(validateIndexingState(state), { valid: true });
+  });
+
+  it('omits lastIndexedAt entirely when not given — never writes a null date', () => {
+    const state = buildIndexingState({ indexingSchemaVersion: 4, chunkingSchemaVersion: 4 });
+    assert.ok(!('lastIndexedAt' in state), 'absent must mean the key is missing, not present-as-null');
+    assert.deepEqual(validateIndexingState(state), { valid: true });
+  });
+
+  it('accepts state written before lastIndexedAt existed (backward compatible)', () => {
+    assert.deepEqual(validateIndexingState({ indexingSchemaVersion: 4, chunkingSchemaVersion: 4 }), { valid: true });
+  });
+
+  it('rejects a malformed lastIndexedAt rather than letting it reach the UI as "Invalid Date"', () => {
+    for (const bad of ['not-a-date', '', 42, null]) {
+      const state = { indexingSchemaVersion: 4, chunkingSchemaVersion: 4, lastIndexedAt: bad };
+      assert.equal(validateIndexingState(state).valid, false, `expected ${JSON.stringify(bad)} to be rejected`);
+    }
+  });
 });

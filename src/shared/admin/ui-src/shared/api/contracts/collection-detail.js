@@ -4,7 +4,8 @@
 // builds the `collection` object returned by src/shared/admin/api/
 // collections.js's GET /api/collections/:name route:
 //
-//   { collection: { name, pointCount, chunkCount, semidexManaged,
+//   { collection: { name, pointCount, chunkCount, fileCount, lastIndexedAt,
+//     semidexManaged,
 //     hasSkeleton, warnings: string[], description, overviewSummary,
 //     vectorSchema: { dense: { size, distance }|null-ish, sparse: boolean },
 //     provider: { denseProvider, denseModel, sparseProvider },
@@ -130,6 +131,18 @@ export function validateCollectionDetailResponse(body) {
   }
   if (typeof collection.chunkCount !== 'number' || !Number.isFinite(collection.chunkCount)) {
     throw contractError('collection.chunkCount must be a finite number');
+  }
+  // Phase 5 S3a. Both are nullable by design, and null genuinely means
+  // "not known" rather than zero/epoch: fileCount is null when the facet
+  // call failed, lastIndexedAt when the collection was last indexed before
+  // the field existed. A server that predates these fields omits the keys
+  // entirely, which reads back as undefined and passes — this validator
+  // must not break an older backend paired with a newer UI.
+  if (collection.fileCount !== undefined && !isNullableNumber(collection.fileCount)) {
+    throw contractError('collection.fileCount must be a finite number or null');
+  }
+  if (collection.lastIndexedAt !== undefined && !isNullableString(collection.lastIndexedAt)) {
+    throw contractError('collection.lastIndexedAt must be a string or null');
   }
   if (typeof collection.semidexManaged !== 'boolean') throw contractError('collection.semidexManaged must be a boolean');
   if (typeof collection.hasSkeleton !== 'boolean') throw contractError('collection.hasSkeleton must be a boolean');

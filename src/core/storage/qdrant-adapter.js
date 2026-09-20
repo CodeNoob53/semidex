@@ -549,6 +549,18 @@ export function createQdrantStorageAdapter({ storeOverrides = {} } = {}) {
       // however many nav points exist. chunkCount is the exact server-side
       // count of real content points only.
       const chunkCount = await store.countContentPoints(name);
+      // Phase 5 S3a: distinct source files ("documents"), via Qdrant's
+      // native facet API — one request, not a full scroll. Best-effort:
+      // this is a presentational figure, and a facet failure (an older
+      // Qdrant without the endpoint, say) must never take down a detail
+      // fetch that every other caller here depends on. null means "not
+      // known", which the UI reports honestly rather than showing 0.
+      let fileCount = null;
+      try {
+        fileCount = await store.countSourceFiles(name);
+      } catch {
+        fileCount = null;
+      }
 
       const warnings = [];
       if (vectorSchemaKind === 'flat') warnings.push('legacy flat vector schema — hybrid search unavailable');
@@ -624,6 +636,14 @@ export function createQdrantStorageAdapter({ storeOverrides = {} } = {}) {
         name,
         pointCount: info.points_count ?? 0,
         chunkCount,
+        fileCount,
+        // Freshness (Phase 5 S3a). Only ever present for a collection
+        // indexed since this field was introduced AND whose indexing-state
+        // metadata validated — anything else is null, i.e. "unknown",
+        // never a fabricated or inferred date.
+        lastIndexedAt: indexingState.state === 'valid'
+          ? (indexingState.indexingState.lastIndexedAt ?? null)
+          : null,
         vectorSchema: {
           dense: { size: denseSize, distance: vectorsCfg.dense?.distance ?? vectorsCfg.distance ?? null },
           sparse: hasSparse,

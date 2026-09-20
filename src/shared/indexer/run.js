@@ -1529,6 +1529,10 @@ async function main(ctx) {
       indexingSchemaVersion: ctx.cloudEmbed.resolveEmbeddingBudget(EMBEDDING_PROFILE) !== null
         ? INDEXING_SCHEMA_VERSION_PROFILE_BUDGET : INDEXING_SCHEMA_VERSION_BASE,
       chunkingSchemaVersion: CHUNKING_SCHEMA_VERSION,
+      // Phase 5 S3a: the collection's freshness signal. Recorded here (the
+      // one place that runs exactly once per successful indexing run)
+      // because Qdrant itself stores no collection timestamp to read back.
+      lastIndexedAt: new Date().toISOString(),
     }));
   } catch (err) {
     console.warn(`\nWARN: failed to update collection indexing-state metadata — ${err.message}`);

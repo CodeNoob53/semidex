@@ -120,10 +120,52 @@ current context, and the report itself keeps the modal as a legitimate
 secondary surface. So the chip was left alone and the two surfaces are
 linked from inside the modal instead. The guard stays meaningful.
 
-**S3 — Collection Overview demotion.** Move `Points` / vector schema /
-embedding profile off the default surface into a "Technical details"
-disclosure. Promote documents, freshness, source, retrieval readiness.
-No API change; presentation only.
+**S3 — Collection Overview demotion.** Re-scoped after reading the code and
+probing the live Qdrant API; the original "no API change; presentation only"
+was wrong on two counts.
+
+*What the original scoping got wrong.* `Points` is already demoted on
+Collection Home — `features/collection-home/view.js` puts it in a
+collapsed Details panel and its fact chips already use `chunkCount`, not
+`pointCount`. The stale `Points` column is on the **Overview table**, not
+Collection Home. And the fields the report wants promoted (freshness,
+source, document count) do not exist in the API at all.
+
+*What the live API actually supports* (verified against Qdrant 1.17.1, not
+assumed):
+
+- `GET /collections/:name` returns **no timestamp** — no `created_at`, no
+  `updated_at`. Point payloads have none either (`file_hash`, `source_file`,
+  schema versions, but nothing temporal). So `lastIndexedAt` genuinely
+  requires a new write, and `config.metadata.semidex_indexing_state` is the
+  right home: it is explicitly the mutable, write-freely sibling of the
+  immutable embedding profile, with a strict key allow-list.
+- **File count and source path need no new writes.** Qdrant has a native
+  **facet API** (`POST /collections/:name/facet`) that counts distinct
+  payload values server-side. It accepts the existing `withNavExcluded()`
+  filter, and the nav exclusion genuinely matters (ml-math-tests-skeleton:
+  32 distinct `source_file` values unfiltered vs 31 filtered).
+
+*Measured cost.* On `bitwize-music` (13,195 points) facet returns all 653
+distinct source files in **~12ms, one request**. `store.js`'s existing
+`listSourceFiles()` answers the same question with a full paginated scroll —
+roughly 53 round-trips. Nothing in this repo uses facet today.
+
+So S3 splits into:
+
+- **S3a (backend):** add `lastIndexedAt` to the indexing-state allow-list,
+  builder and validator; write it from the indexer's single existing
+  `setIndexingState()` call site (already best-effort, already once per
+  successful run). Add a facet-backed `countSourceFiles()` to the store and
+  expose `fileCount` + `lastIndexedAt` on the collection detail contract.
+- **S3b (UI):** promote documents / freshness / readiness on Collection
+  Home; demote the Overview table's `Points` / vector schema / embedding
+  profile columns behind a disclosure.
+
+Storing a source path is deliberately left out for now: it would put an
+absolute filesystem path into Qdrant metadata readable by anyone with
+collection access, and unlike the other two fields it buys little the
+collection name does not already convey. Revisit only if asked.
 
 **S4 — Diagnostics hierarchy.** Reframe capability-first: `Vector storage`,
 `Embedding runtime`, `Generation`, each as diagnosis → probable cause →
