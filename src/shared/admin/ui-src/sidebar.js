@@ -367,6 +367,7 @@ export function markActive(route = currentRoute()) {
   // so it gets the same .active + aria-current treatment rather than the
   // bare class toggle the older #nav-index row still uses.
   setShellNavActive($('#nav-activity'), route.view === 'activity');
+  setShellNavActive($('#nav-diagnostics'), route.view === 'diagnostics');
   // Phase 4A.5b: topbar gear link -> #/settings (global runtime settings) —
   // lives outside the sidebar tree but shares this same active-state pass
   // since router.js already calls markActive() on every navigation. Now

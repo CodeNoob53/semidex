@@ -31,6 +31,34 @@ export function registerHealthRoutes(router, adapter) {
     });
   }, { audience: AUDIENCE.ADMIN, operation: OPERATION.PROBE, resourceType: 'system', costClass: COST_CLASS.QDRANT });
 
+  // Deeper storage diagnosis than /api/health (Phase 5 S4) — the backend's
+  // own readiness/version/self-reported issues. Separate from /api/health
+  // because that one is polled continuously by every client; this one is
+  // read only when someone actually opens Diagnostics.
+  //
+  // `supported: false` is an honest answer, not a degraded one: an adapter
+  // that cannot report this says so, and the UI shows that rather than an
+  // empty-looking "all clear".
+  router.get('/api/system/storage-diagnostics', async ({ res }) => {
+    if (typeof adapter.diagnostics !== 'function') {
+      sendJson(res, 200, { supported: false, backend: adapter.name(), diagnostics: null });
+      return;
+    }
+    const diagnostics = await adapter.diagnostics();
+    sendJson(res, 200, {
+      supported: true,
+      backend: adapter.name(),
+      diagnostics: {
+        ...diagnostics,
+        // Same redaction rationale as safeMessage() above: a Qdrant Cloud
+        // failure message can embed the request URL, which may carry the
+        // API key. Both free-text fields get it.
+        message: safeMessage(diagnostics.message),
+        readyDetail: safeMessage(diagnostics.readyDetail),
+      },
+    });
+  }, { audience: AUDIENCE.ADMIN, operation: OPERATION.PROBE, resourceType: 'system', costClass: COST_CLASS.QDRANT });
+
   router.get('/api/capabilities', ({ res }) => {
     sendJson(res, 200, {
       backend: adapter.name(),

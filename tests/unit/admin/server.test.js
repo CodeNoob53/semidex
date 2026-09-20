@@ -47,6 +47,77 @@ async function withServer(adapter, fn) {
   }
 }
 
+describe('GET /api/system/storage-diagnostics (Phase 5 S4)', () => {
+  it('reports supported: false for an adapter that cannot answer, rather than an empty all-clear', async () => {
+    // The stub adapter has no diagnostics() method. That must be stated
+    // plainly — an unanswerable check is not a passing check.
+    await withServer(makeStubAdapter(), async (base) => {
+      const res = await fetch(base + '/api/system/storage-diagnostics');
+      const body = await res.json();
+      assert.equal(res.status, 200);
+      assert.equal(body.supported, false);
+      assert.equal(body.diagnostics, null);
+      assert.equal(body.backend, 'stub');
+    });
+  });
+
+  it("passes the backend's own readiness/version/issues through unchanged", async () => {
+    const adapter = makeStubAdapter({
+      diagnostics: async () => ({
+        reachable: true, message: null,
+        ready: true, readyDetail: 'all shards are ready',
+        version: '1.17.1', commit: 'abc123',
+        issues: [],
+      }),
+    });
+    await withServer(adapter, async (base) => {
+      const body = await (await fetch(base + '/api/system/storage-diagnostics')).json();
+      assert.equal(body.supported, true);
+      assert.equal(body.diagnostics.ready, true);
+      assert.equal(body.diagnostics.readyDetail, 'all shards are ready');
+      assert.equal(body.diagnostics.version, '1.17.1');
+      assert.deepEqual(body.diagnostics.issues, []);
+    });
+  });
+
+  it('preserves null issues as null — "could not ask" must not become "none"', async () => {
+    const adapter = makeStubAdapter({
+      diagnostics: async () => ({
+        reachable: true, message: null, ready: true, readyDetail: 'ok',
+        version: null, commit: null, issues: null,
+      }),
+    });
+    await withServer(adapter, async (base) => {
+      const body = await (await fetch(base + '/api/system/storage-diagnostics')).json();
+      assert.equal(body.diagnostics.issues, null);
+    });
+  });
+
+  it("redacts a QDRANT_KEY embedded in the backend's own failure text", async () => {
+    const originalKey = process.env.QDRANT_KEY;
+    process.env.QDRANT_KEY = 'super-secret-test-key';
+    try {
+      const adapter = makeStubAdapter({
+        diagnostics: async () => ({
+          reachable: false,
+          message: 'auth failed with key super-secret-test-key rejected',
+          ready: false,
+          readyDetail: 'refused for key super-secret-test-key',
+          version: null, commit: null, issues: null,
+        }),
+      });
+      await withServer(adapter, async (base) => {
+        const text = await (await fetch(base + '/api/system/storage-diagnostics')).text();
+        assert.ok(!text.includes('super-secret-test-key'), `leaked key: ${text}`);
+        assert.match(text, /\[REDACTED\]/);
+      });
+    } finally {
+      if (originalKey === undefined) delete process.env.QDRANT_KEY;
+      else process.env.QDRANT_KEY = originalKey;
+    }
+  });
+});
+
 describe('GET /api/health', () => {
   it('reports ok: true for a healthy stub adapter', async () => {
     await withServer(makeStubAdapter(), async (base) => {

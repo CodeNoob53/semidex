@@ -185,11 +185,39 @@ absolute filesystem path into Qdrant metadata readable by anyone with
 collection access, and unlike the other two fields it buys little the
 collection name does not already convey. Revisit only if asked.
 
-**S4 — Diagnostics hierarchy.** Reframe capability-first: `Vector storage`,
-`Embedding runtime`, `Generation`, each as diagnosis → probable cause →
-recommended action → `Show technical details`. Preserves the
-configured/verified distinction from §2. Merges the ONNX and Qdrant probe
-panels under capability headings rather than technology headings.
+**S4 — Diagnostics hierarchy.** ✅ Done. `#/diagnostics`, capability-first
+(`Vector storage`, `Answer generation`), each as verdict → what the server
+said → recommended action → collapsed `Show technical details`.
+
+*Re-scoped mid-build, deliberately.* The original plan said "merge the ONNX
+and Qdrant probe panels" into Diagnostics. Reading the code showed that
+would be a silent regression: the ONNX probe exists to test **staged,
+unsaved** edits — `runOnnxProbe()` reads the runtime-path input live at
+click time (`.gs-path-input[data-key="ONNXRUNTIME_NODE_PATH"]`), with a
+comment explaining that a render-time snapshot would go stale. The Qdrant
+Cloud panel likewise only appears when `EMBEDDING_BACKEND` is *staged* to
+`qdrant-cloud` and reads `currentPendingValue`. A standalone route has none
+of those inputs, so a moved probe could only ever test already-saved
+values. The probes stay in Settings; Diagnostics links to each.
+
+*What Diagnostics reports instead is Qdrant's own diagnosis.* The SDK's
+service API exposes `readyz` / `healthz` / `livez`, `versionInfo()` and
+`getIssues()` — none of which this repo used. New
+`store.getQdrantDiagnostics()` calls them through the existing
+`getQdrantClient()` boundary (never a hand-rolled fetch, so the egress
+policy still applies), surfaced via `GET /api/system/storage-diagnostics`
+and an optional `adapter.diagnostics()` — optional on purpose, so adding it
+does not break `REQUIRED_ADAPTER_METHODS` for any other backend.
+
+Verified live: `ready: true`, `readyDetail: "all shards are ready"`,
+`version: "1.17.1"`, `commit: eabee371…`, `issues: []` — ~200ms.
+
+*Honesty rules enforced by tests.* `issues: null` (the call failed) renders
+"Could not be read", never "None reported". An adapter without
+`diagnostics()` renders "Not available for the <backend> backend", never a
+clean-looking pass. Opening the screen runs no billable probe. Both
+free-text fields go through the same `sanitiseErrorMessage` redaction
+`/api/health` already uses, since a Qdrant Cloud failure can embed the key.
 
 **S5 — Add Knowledge flow.** Staged Source → Collection → Retrieval → Review.
 Move `prune stale` out of creation into the update/reindex path, where it has

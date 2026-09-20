@@ -478,6 +478,18 @@ export function createQdrantStorageAdapter({ storeOverrides = {} } = {}) {
       }
     },
 
+    // Deeper than ping() (Phase 5 S4): the backend's OWN readiness, version
+    // and self-reported issues, for the Diagnostics screen. Optional in the
+    // adapter contract — deliberately NOT added to REQUIRED_ADAPTER_METHODS,
+    // so a backend that cannot answer this simply does not implement it and
+    // the route reports "not available for this backend" rather than every
+    // other adapter failing validation.
+    //
+    // Every field here comes from the server. None is inferred.
+    async diagnostics() {
+      return store.getQdrantDiagnostics();
+    },
+
     async listCollections() {
       const names = await s.listCollections();
       const config = loadConfig();

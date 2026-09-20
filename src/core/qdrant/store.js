@@ -366,6 +366,80 @@ export async function checkQdrantReachable() {
   }
 }
 
+/**
+ * Qdrant's OWN readiness/version/issue reporting, for the Diagnostics
+ * screen (Phase 5 S4). Everything here is a real server answer — there is
+ * no inferred or estimated field in the returned object.
+ *
+ * checkQdrantReachable() above answers "can we talk to it at all" by
+ * listing collections. That is the right cheap gate for routine health
+ * polling, but it cannot say WHY a cluster is degraded. These three
+ * endpoints can, and Qdrant exposes them natively:
+ *
+ *   readyz     — "all shards are ready" vs a real not-ready reason
+ *   versionInfo— server version + build commit (identity, not a guess)
+ *   getIssues  — Qdrant's own detected problems, e.g. a missing payload
+ *                index. This is the server's diagnosis, not ours.
+ *
+ * All three go through the SDK's service API, so they stay inside the one
+ * getQdrantClient() boundary (and its egress policy) that every other call
+ * in this module uses — never a hand-rolled fetch.
+ *
+ * Fields are null when that specific call failed: a partial answer is
+ * reported as partial, never filled in with a plausible-looking default.
+ */
+export async function getQdrantDiagnostics() {
+  let client;
+  try {
+    client = getQdrantClient();
+  } catch (err) {
+    return { reachable: false, message: err.message, ready: null, readyDetail: null, version: null, commit: null, issues: null };
+  }
+
+  const service = client.api('service');
+  const result = {
+    reachable: true, message: null,
+    ready: null, readyDetail: null,
+    version: null, commit: null,
+    issues: null,
+  };
+
+  try {
+    const res = await service.readyz();
+    result.ready = res.ok === true;
+    // data is a plain string here ("all shards are ready"), not an envelope.
+    result.readyDetail = typeof res.data === 'string' ? res.data : null;
+  } catch (err) {
+    result.ready = false;
+    result.readyDetail = errText(err);
+    // A failed readyz on an otherwise-constructible client still means the
+    // server is not answering — report it as unreachable rather than
+    // leaving `reachable: true` next to a failed readiness check.
+    result.reachable = false;
+    result.message = errText(err);
+  }
+
+  try {
+    const v = await client.versionInfo();
+    result.version = v?.version ?? null;
+    result.commit = v?.commit ?? null;
+  } catch {
+    // Version is identity, not health — a failure here leaves it null and
+    // must not change the readiness verdict above.
+  }
+
+  try {
+    const res = await service.getIssues();
+    const issues = res?.data?.result?.issues;
+    result.issues = Array.isArray(issues) ? issues : null;
+  } catch {
+    // null means "could not ask", which the UI must not render as "no
+    // issues" — those are different answers.
+  }
+
+  return result;
+}
+
 const PROBE_COLLECTION_PREFIX = 'semidex-cloud-inference-probe-';
 
 function randomProbeCollectionName() {

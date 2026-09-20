@@ -48,6 +48,12 @@ describe('router — currentRoute() (ui-src/router.js source, evaluated behavior
     assert.deepEqual(currentRoute('#/c/activity'), { view: 'collection-home', name: 'activity' });
   });
 
+  it('parses the Diagnostics route (Phase 5 S4) without shadowing a collection named "diagnostics"', () => {
+    const { currentRoute } = loadRouterHelper();
+    assert.deepEqual(currentRoute('#/diagnostics'), { view: 'diagnostics' });
+    assert.deepEqual(currentRoute('#/c/diagnostics'), { view: 'collection-home', name: 'diagnostics' });
+  });
+
   it('decodes a URI-encoded Cyrillic collection name', () => {
     const { currentRoute } = loadRouterHelper();
     const r = currentRoute(`#/c/${encodeURIComponent('Основи Node.js')}`);

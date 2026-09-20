@@ -44,6 +44,8 @@ export function currentRoute(hash = location.hash || '#/') {
   // everything it shows from the shared operation-store, which polls
   // independently of routing.
   if (path === '#/activity') return { view: 'activity' };
+  // Phase 5 S4: capability-first Diagnostics. Flat, like #/activity.
+  if (path === '#/diagnostics') return { view: 'diagnostics' };
   // Phase 4A.5b: the global runtime-settings screen — distinct `view` value
   // ('global-settings') from collection settings ('settings' above), so
   // router.js/sidebar.js's active-state logic never conflates the two.

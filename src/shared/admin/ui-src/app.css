@@ -1262,6 +1262,13 @@ textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent)
    end of the toolbar — it is an escape hatch, not a primary control. */
 .ov-technical-toggle { margin-left: auto; flex: none; white-space: nowrap; }
 .ov-technical-toggle[hidden] { display: none; }
+/* Phase 5 S4 — Diagnostics: one card per capability, each with its own
+   verdict badge, a recommended action, and collapsed technical detail. */
+.diag-check { margin-bottom: var(--space-5); }
+.diag-check .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.diag-action { display: inline-block; margin-top: var(--space-3); font-size: var(--font-size-md); color: var(--accent); padding: 4px 2px; }
+.diag-technical { margin-top: var(--space-4); }
+.diag-technical summary { cursor: pointer; font-size: var(--font-size-md); color: var(--text-secondary); padding: 4px 2px; }
 .collection-match-count { color: var(--text-secondary); font-weight: 400; white-space: nowrap; font-size: var(--font-size-md); }
 #ov-collections { padding: 0; }
 #ov-collections .state-box { margin: var(--space-5); }
