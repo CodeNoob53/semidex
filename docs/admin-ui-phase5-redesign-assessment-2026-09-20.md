@@ -103,15 +103,22 @@ Each slice is independently shippable and leaves the app working. This
 deliberately front-loads the cheap structural wins and defers the expensive
 rewrite.
 
-**S1 — finish and commit the in-flight slice.** Remove the duplicated skip-link
-handler. Ship responsive nav + a11y as its own commit, so the redesign work
-starts from a clean tree.
+**S1 — finish and commit the in-flight slice.** ✅ Done (`b8e452a`).
+Duplicated skip-link handler removed; responsive nav + a11y shipped.
 
-**S2 — Activity as a route.** Add `#/activity` to `routes.js`, mount a view
-that subscribes to `operation-store` and reuses `renderOperationCard`. Keep
-the job chip as a shortcut into it (the report agrees: keep + extend). Keep
-the modal initially; it becomes a secondary surface rather than the only
-one. Lowest risk, highest payoff — the store and renderer already exist.
+**S2 — Activity as a route.** ✅ Done (`d5d76a6`). `#/activity` in
+`routes.js`, `features/activity/view.js` subscribing to `operation-store`
+and reusing `renderOperationCard`, nav entry in both editions, and a
+"View all activity" link out of the modal.
+
+One deviation from the plan above, worth recording. The intent was to
+repoint the topbar job chip at Activity. `ui-topbar.test.js` turned out to
+carry an explicit regression guard — the chip used to navigate to `#/index`,
+a screen with no jobs on it, and the fix was "open the modal in place."
+Navigating to `#/activity` is not that bug, but it still discards the user's
+current context, and the report itself keeps the modal as a legitimate
+secondary surface. So the chip was left alone and the two surfaces are
+linked from inside the modal instead. The guard stays meaningful.
 
 **S3 — Collection Overview demotion.** Move `Points` / vector schema /
 embedding profile off the default surface into a "Technical details"
