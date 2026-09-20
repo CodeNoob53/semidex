@@ -59,13 +59,50 @@ const STATES = Object.freeze({
  * chunking and navigation-point generation are unconditional architecture,
  * not job options — no env vars are set for them here.
  *
+ * ── ONNX_EMBED is a real per-job override (Phase 5 S5) ───────────────────
+ *
+ * env.js's resolveEffectiveEmbeddingBackend() gives DENSE_PROVIDER strict
+ * precedence over ONNX_EMBED, because ONNX_EMBED is the LEGACY ambient
+ * shorthand there — correct for an .env file, wrong for a job option the
+ * user just ticked in a form. Before this, a deployment with
+ * EMBEDDING_BACKEND set in Settings (which writes DENSE_PROVIDER +
+ * SPARSE_PROVIDER) silently ignored the checkbox: the form said "ONNX
+ * embeddings" and the job ran whatever Settings said, with no error and no
+ * notice.
+ *
+ * Rather than changing that precedence — which is deliberately shared with
+ * the Settings UI's own read-side resolution so the two can never disagree
+ * — the override is applied HERE, in the one place that builds a job's own
+ * environment: an explicit choice clears the ambient provider pair for this
+ * child process only, so the child's own resolution reaches the
+ * ONNX_EMBED tier and the checkbox means what it says.
+ *
+ * `undefined` (not '') is what removes a key: startIndexJob() spreads this
+ * object over baseEnv, and an empty string would still read as "set" to
+ * resolveEffectiveEmbeddingBackend()'s `!== ''` check in some paths while
+ * silently becoming the string "undefined" in others.
+ *
+ * Scope is narrow by construction: the indexer only consults env-derived
+ * providers when CREATING a new collection. For an existing one it resolves
+ * the collection's own stored embedding profile and fails fast on a
+ * mismatch, so this can never repoint an existing collection at a different
+ * model (see run.js's resolveExistingCollectionProfile branch).
+ *
  * @param {{ onnxEmbed?: boolean, llmSummaries?: boolean, pruneStale?: boolean, tagGen?: boolean }} options
+ * @param {{ overrideAmbientProviders?: boolean }} [flags]
+ *   overrideAmbientProviders defaults true. Passing false keeps the old
+ *   "ambient DENSE_PROVIDER wins" behavior, for a caller that genuinely
+ *   wants the deployment default rather than a per-job choice.
  */
-export function buildJobEnv(collection, options = {}) {
+export function buildJobEnv(collection, options = {}, { overrideAmbientProviders = true } = {}) {
   const env = {
     COLLECTION: collection,
     ONNX_EMBED: options.onnxEmbed ? '1' : '0',
   };
+  if (overrideAmbientProviders && options.onnxEmbed !== undefined) {
+    env.DENSE_PROVIDER = undefined;
+    env.SPARSE_PROVIDER = undefined;
+  }
   if (options.llmSummaries) env.SKELETON_SUMMARY = 'llm';
   if (options.pruneStale) env.PRUNE_STALE = '1';
   if (options.tagGen) env.TAG_GEN = '1';
