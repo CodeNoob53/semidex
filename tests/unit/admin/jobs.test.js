@@ -15,6 +15,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createJobRegistry, buildJobEnv } from '../../../src/shared/admin/jobs/registry.js';
+import { parseIndexJobRequest } from '../../../src/shared/admin/api/jobs.js';
 import { createApp } from '../../../src/admin/server-full.js';
 
 // ── fake spawn helpers ──────────────────────────────────────────────────────
@@ -81,6 +82,60 @@ function waitFor(predicate, { timeoutMs = 500, intervalMs = 5 } = {}) {
     tick();
   });
 }
+
+describe('embeddingBackend — a real per-job choice (Phase 5 S5)', () => {
+  const LITE = { allowOnnxEmbed: false, allowLlmSummaries: false, allowTagGen: false, allowPruneStale: true };
+  const parse = (options, policy) => parseIndexJobRequest({ collection: 'demo', path: './x', options }, policy);
+
+  it('writes the canonical DENSE_PROVIDER + SPARSE_PROVIDER pair for each backend', () => {
+    // Writing the pair (not the legacy ONNX_EMBED shorthand) is what makes
+    // the choice authoritative: env.js gives DENSE_PROVIDER strict
+    // precedence, so a deployment with EMBEDDING_BACKEND configured can no
+    // longer silently override what the user picked.
+    for (const [backend, sparse] of [['ollama', 'hashed-tf'], ['bge-m3-onnx', 'bge-m3-onnx'], ['qdrant-cloud', 'qdrant-cloud']]) {
+      const env = buildJobEnv('demo', { embeddingBackend: backend });
+      assert.equal(env.DENSE_PROVIDER, backend);
+      assert.equal(env.SPARSE_PROVIDER, sparse, `${backend} must pair with ${sparse}`);
+    }
+  });
+
+  it('keeps ONNX_EMBED consistent with the named backend, never contradictory', () => {
+    assert.equal(buildJobEnv('demo', { embeddingBackend: 'bge-m3-onnx' }).ONNX_EMBED, '1');
+    assert.equal(buildJobEnv('demo', { embeddingBackend: 'qdrant-cloud' }).ONNX_EMBED, '0');
+    assert.equal(buildJobEnv('demo', { embeddingBackend: 'ollama' }).ONNX_EMBED, '0');
+  });
+
+  it('overrides nothing when no backend is named — omission means "deployment default"', () => {
+    const env = buildJobEnv('demo', {});
+    assert.equal('DENSE_PROVIDER' in env, false, 'an unmade choice must not overwrite the configured backend');
+    assert.equal('SPARSE_PROVIDER' in env, false);
+  });
+
+  it('accepts onnxEmbed:true as a deprecated alias for bge-m3-onnx', () => {
+    assert.equal(parse({ onnxEmbed: true }).options.embeddingBackend, 'bge-m3-onnx');
+  });
+
+  it('treats onnxEmbed:false as "no opinion", not as "force ollama"', () => {
+    // false historically meant "do not force ONNX" — turning it into an
+    // explicit backend would silently override a cloud deployment.
+    assert.equal(parse({ onnxEmbed: false }).options.embeddingBackend, undefined);
+  });
+
+  it('rejects an unknown backend by name', () => {
+    assert.throws(() => parse({ embeddingBackend: 'gpt-4' }), /must be one of/);
+  });
+
+  it('rejects a contradictory embeddingBackend + onnxEmbed pair instead of picking a winner', () => {
+    assert.throws(() => parse({ embeddingBackend: 'qdrant-cloud', onnxEmbed: true }), /contradict each other/);
+    assert.throws(() => parse({ embeddingBackend: 'bge-m3-onnx', onnxEmbed: false }), /contradict each other/);
+  });
+
+  it('lets a cloud-only deployment use qdrant-cloud but not the local backends', () => {
+    assert.equal(parse({ embeddingBackend: 'qdrant-cloud' }, LITE).options.embeddingBackend, 'qdrant-cloud');
+    assert.throws(() => parse({ embeddingBackend: 'bge-m3-onnx' }, LITE), /not available in this deployment/);
+    assert.throws(() => parse({ embeddingBackend: 'ollama' }, LITE), /not available in this deployment/);
+  });
+});
 
 // ── buildJobEnv ───────────────────────────────────────────────────────────────
 

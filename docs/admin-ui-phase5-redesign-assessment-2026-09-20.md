@@ -219,10 +219,51 @@ clean-looking pass. Opening the screen runs no billable probe. Both
 free-text fields go through the same `sanitiseErrorMessage` redaction
 `/api/health` already uses, since a Qdrant Cloud failure can embed the key.
 
-**S5 — Add Knowledge flow.** Staged Source → Collection → Retrieval → Review.
-Move `prune stale` out of creation into the update/reindex path, where it has
-meaning. Replace the ONNX checkbox with a Local/Cloud execution choice, with
-`ONNX Runtime` as the technical detail beneath the local option.
+**S5 — Add Knowledge flow.** ✅ Done, re-scoped twice after the code
+contradicted the plan.
+
+*The ONNX checkbox was worse than mislabelled — it was often inert.*
+`env.js`'s `resolveEffectiveEmbeddingBackend()` gives `DENSE_PROVIDER`
+strict precedence, and `ONNX_EMBED` is only its legacy fallback. So on any
+deployment with `EMBEDDING_BACKEND` set in Settings, ticking "ONNX
+embeddings" did nothing at all — silently. Verified by running the real
+resolver: with Settings on `qdrant-cloud`, both checked and unchecked
+produced `qdrant-cloud`.
+
+*"Local vs Cloud" was rejected as a fix.* `ONNX_EMBED` toggles ONNX ↔
+Ollama — **both local**. Relabelling it Local/Cloud would have been a
+second lie on top of the first.
+
+*Presets were rejected too.* The report proposes `Recommended` / `Local
+privacy` / `High quality`. No server-side preset concept exists; they would
+be labels over the same four booleans. Dressing one flag as a "quality"
+choice is exactly the mock functionality this project forbids.
+
+*What shipped instead — a real contract change.* `onnxEmbed: boolean`
+became `embeddingBackend: 'ollama' | 'bge-m3-onnx' | 'qdrant-cloud'`:
+
+- `buildJobEnv()` writes the canonical `DENSE_PROVIDER` + `SPARSE_PROVIDER`
+  pair (from a new `SPARSE_PROVIDER_FOR_DENSE`, derived from the existing
+  `VALID_PROVIDER_COMBOS` rather than retyped), which is what makes the
+  choice authoritative. The shared resolver's precedence is untouched — it
+  is deliberately shared with Settings' read-side view so the two cannot
+  drift.
+- `onnxEmbed: true` still maps to `bge-m3-onnx`. `onnxEmbed: false` stays
+  "no opinion", **not** "force ollama" — it historically meant "don't force
+  ONNX", and promoting it to an explicit backend would silently override a
+  cloud deployment.
+- A contradictory `embeddingBackend` + `onnxEmbed` pair is a loud 400, not
+  a silent winner.
+- Cloud-only deployments allow `qdrant-cloud` and reject the two local
+  backends by name — Lite can still create the one backend it supports.
+- Omitting the option overrides nothing: an unmade choice stays unmade.
+
+*Form changes.* The create form now offers the three backends plus "Use the
+configured default", and says the choice applies only to a new collection.
+`Prune stale` left the create form entirely (meaningless before a
+collection exists) and stays on reindex. The reindex form's own "ONNX
+embeddings" checkbox was removed as well — a collection's embedding profile
+is write-once, so that control could never have worked there.
 
 **S6 — Settings capability model.** The `global-settings-view.js` rework.
 Reuse the existing schema/provenance logic; change presentation only, per

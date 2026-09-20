@@ -293,12 +293,26 @@ export function retryOllamaStatus(form, { esc, errorBox }) {
 // the caller can fall back to its own prune-only shape without this
 // module ever needing to know what that fallback shape is.
 export function collectLocalJobOptions(form) {
-  const onnxCheckbox = form.querySelector('#opt-onnx');
-  if (!onnxCheckbox) return null;
+  // Phase 5 S5: a three-way backend <select> replaced the old two-state
+  // "ONNX embeddings" checkbox, which could not express qdrant-cloud at all
+  // and — worse — was silently ignored whenever a deployment had
+  // EMBEDDING_BACKEND configured (DENSE_PROVIDER wins in env.js's
+  // resolution). The empty value means "use the configured default": the
+  // option is then OMITTED from the payload rather than sent as a guess,
+  // so an unmade choice stays an unmade choice all the way to the API.
+  // The reindex form has no backend <select> at all — a collection's
+  // embedding backend is fixed at creation (write-once profile; the
+  // indexer resolves the stored one and fails fast on a mismatch), so
+  // offering the choice there would be a control that cannot work. It
+  // still has the llmSummaries/tagGen checkboxes, hence feature-detecting
+  // each field separately rather than bailing out on the select alone.
+  const backendSelect = form.querySelector('#opt-onnx-backend');
   const llmSummaries = form.querySelector('#opt-llm-summaries');
   const tagGen = form.querySelector('#opt-tags');
+  if (!backendSelect && !llmSummaries && !tagGen) return null;
+  const embeddingBackend = backendSelect?.value || undefined;
   return {
-    onnxEmbed: onnxCheckbox.checked,
+    ...(embeddingBackend ? { embeddingBackend } : {}),
     llmSummaries: llmSummaries ? llmSummaries.checked : false,
     tagGen: tagGen ? tagGen.checked : false,
   };

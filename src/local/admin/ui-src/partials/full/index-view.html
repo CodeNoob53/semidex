@@ -23,13 +23,20 @@
         </div>
       </label>
       <div class="idx-options">
-        <label class="idx-check"><input type="checkbox" id="opt-onnx" checked> ONNX embeddings</label>
-        <label class="idx-check"><input type="checkbox" id="opt-llm-summaries"> LLM summaries <span class="mono muted">(requires Ollama)</span></label>
+        <label class="form-row">
+          <span>embedding backend</span>
+          <select class="q-input" id="opt-onnx-backend">
+            <option value="">Use the configured default</option>
+            <option value="bge-m3-onnx">BGE-M3 (ONNX) — local, no external calls</option>
+            <option value="ollama">Ollama — local, needs a running Ollama</option>
+            <option value="qdrant-cloud">Qdrant Cloud Inference — managed, remote</option>
+          </select>
+          <p class="skel-note" id="idx-backend-note">Applies only when creating a new collection. An existing collection always keeps the backend it was indexed with.</p>
+        </label>
+        <label class="idx-check"><input type="checkbox" id="opt-llm-summaries"> Generate summaries for navigation nodes <span class="mono muted">(runs a local Ollama model)</span></label>
         <details class="advanced-box">
           <summary>Advanced options</summary>
-          <label class="idx-check"><input type="checkbox" id="opt-prune"> Prune stale</label>
           <label class="idx-check"><input type="checkbox" id="opt-tags"> Generate tags</label>
-          <p class="skel-note">Prune stale should be used only with the full source root.</p>
         </details>
       </div>
       <div id="idx-ollama-status" style="display:none"></div>

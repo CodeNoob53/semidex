@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { sanitiseErrorMessage } from '../../core/doctor-checks.js';
 import { parseProgressLine } from '../../indexer/progress-event.js';
+import { SPARSE_PROVIDER_FOR_DENSE } from '../../core/env.js';
 import { createNoopAuditSink, recordAuditEvent } from '../../../core/audit/sink.js';
 import { AUDIT_EVENT_TYPE, hashIdentifier } from '../../../core/audit/event.js';
 
@@ -59,28 +60,31 @@ const STATES = Object.freeze({
  * chunking and navigation-point generation are unconditional architecture,
  * not job options — no env vars are set for them here.
  *
- * ── ONNX_EMBED is a real per-job override (Phase 5 S5) ───────────────────
+ * ── embeddingBackend is a real per-job choice (Phase 5 S5) ───────────────
  *
+ * `embeddingBackend` names the dense provider a NEW collection should be
+ * created with, and is written as the canonical DENSE_PROVIDER +
+ * SPARSE_PROVIDER pair (via env.js's SPARSE_PROVIDER_FOR_DENSE, so the
+ * pairing rules are not re-encoded here). Writing the pair — rather than
+ * the legacy ONNX_EMBED shorthand — is what makes the choice authoritative:
  * env.js's resolveEffectiveEmbeddingBackend() gives DENSE_PROVIDER strict
- * precedence over ONNX_EMBED, because ONNX_EMBED is the LEGACY ambient
- * shorthand there — correct for an .env file, wrong for a job option the
- * user just ticked in a form. Before this, a deployment with
- * EMBEDDING_BACKEND set in Settings (which writes DENSE_PROVIDER +
- * SPARSE_PROVIDER) silently ignored the checkbox: the form said "ONNX
- * embeddings" and the job ran whatever Settings said, with no error and no
- * notice.
+ * precedence, so a deployment with EMBEDDING_BACKEND configured in Settings
+ * no longer silently overrides what the user just picked.
  *
- * Rather than changing that precedence — which is deliberately shared with
- * the Settings UI's own read-side resolution so the two can never disagree
- * — the override is applied HERE, in the one place that builds a job's own
- * environment: an explicit choice clears the ambient provider pair for this
- * child process only, so the child's own resolution reaches the
- * ONNX_EMBED tier and the checkbox means what it says.
+ * That precedence is deliberately NOT changed. It is shared with the
+ * Settings UI's own read-side resolution specifically so the two can never
+ * disagree; the fix belongs here, in the one place that builds a single
+ * job's environment, not in the shared resolver.
  *
- * `undefined` (not '') is what removes a key: startIndexJob() spreads this
- * object over baseEnv, and an empty string would still read as "set" to
- * resolveEffectiveEmbeddingBackend()'s `!== ''` check in some paths while
- * silently becoming the string "undefined" in others.
+ * ONNX_EMBED is still emitted, for two reasons: it remains the legacy
+ * shorthand an .env may use, and `onnxEmbed: true` is still accepted as a
+ * deprecated alias for embeddingBackend:'bge-m3-onnx' (see api/jobs.js).
+ * When a backend IS named, ONNX_EMBED is set consistently with it so the
+ * child can never see a contradictory pair.
+ *
+ * When no backend is named, nothing is overridden: the ambient
+ * DENSE_PROVIDER (i.e. whatever Settings resolved) applies, exactly as
+ * before. Omission means "use the deployment default", not "use ollama".
  *
  * Scope is narrow by construction: the indexer only consults env-derived
  * providers when CREATING a new collection. For an existing one it resolves
@@ -88,21 +92,32 @@ const STATES = Object.freeze({
  * mismatch, so this can never repoint an existing collection at a different
  * model (see run.js's resolveExistingCollectionProfile branch).
  *
- * @param {{ onnxEmbed?: boolean, llmSummaries?: boolean, pruneStale?: boolean, tagGen?: boolean }} options
- * @param {{ overrideAmbientProviders?: boolean }} [flags]
- *   overrideAmbientProviders defaults true. Passing false keeps the old
- *   "ambient DENSE_PROVIDER wins" behavior, for a caller that genuinely
- *   wants the deployment default rather than a per-job choice.
+ * @param {{ embeddingBackend?: 'ollama'|'bge-m3-onnx'|'qdrant-cloud', onnxEmbed?: boolean, llmSummaries?: boolean, pruneStale?: boolean, tagGen?: boolean }} options
  */
-export function buildJobEnv(collection, options = {}, { overrideAmbientProviders = true } = {}) {
+export function buildJobEnv(collection, options = {}) {
+  // ONNX_EMBED is emitted unconditionally, as it always has been — an
+  // explicit '0' rather than an omission, so the child never inherits a
+  // stray ONNX_EMBED=1 from the parent environment.
   const env = {
     COLLECTION: collection,
     ONNX_EMBED: options.onnxEmbed ? '1' : '0',
   };
-  if (overrideAmbientProviders && options.onnxEmbed !== undefined) {
-    env.DENSE_PROVIDER = undefined;
-    env.SPARSE_PROVIDER = undefined;
+
+  const backend = options.embeddingBackend;
+  if (backend) {
+    const sparse = SPARSE_PROVIDER_FOR_DENSE[backend];
+    if (!sparse) {
+      // Unreachable through the API (parseOptions validates the enum), so
+      // this guards a direct/programmatic caller rather than user input.
+      throw new Error(`buildJobEnv: unknown embeddingBackend "${backend}"`);
+    }
+    env.DENSE_PROVIDER = backend;
+    env.SPARSE_PROVIDER = sparse;
+    // Kept consistent with the named backend so the child can never see a
+    // contradictory pair (e.g. DENSE_PROVIDER=qdrant-cloud + ONNX_EMBED=1).
+    env.ONNX_EMBED = backend === 'bge-m3-onnx' ? '1' : '0';
   }
+
   if (options.llmSummaries) env.SKELETON_SUMMARY = 'llm';
   if (options.pruneStale) env.PRUNE_STALE = '1';
   if (options.tagGen) env.TAG_GEN = '1';

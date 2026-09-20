@@ -12,8 +12,8 @@
       <div id="settings-source-path-field"></div>
       <div class="opt-group">
         <div class="opt-group-label">Quality</div>
-        <label class="idx-check"><input type="checkbox" id="opt-onnx" checked> ONNX embeddings</label>
-        <label class="idx-check"><input type="checkbox" id="opt-llm-summaries"> LLM summaries <span class="mono muted">(context summaries via a local LLM)</span></label>
+        <p class="skel-note" style="margin-top:0">Reindexing keeps this collection's existing embedding backend — it cannot be changed here, because every vector in a collection must come from the same model.</p>
+        <label class="idx-check"><input type="checkbox" id="opt-llm-summaries"> Generate summaries for navigation nodes <span class="mono muted">(runs a local Ollama model)</span></label>
       </div>
       <div class="opt-group">
         <div class="opt-group-label">Optional enrichment</div>

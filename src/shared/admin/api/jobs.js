@@ -18,6 +18,7 @@ import { readJsonBody } from '../../../core/http/http.js';
 import { AUDIENCE, OPERATION, COST_CLASS, COLLECTION_SOURCE } from '../../../core/http/route-audience.js';
 import { recordAuditEvent } from '../../../core/audit/sink.js';
 import { AUDIT_EVENT_TYPE, hashIdentifier } from '../../../core/audit/event.js';
+import { SELECTABLE_DENSE_PROVIDERS } from '../../core/env.js';
 
 const DEFAULT_CONTEXT_MODEL = process.env.CONTEXT_MODEL || 'gemma3:4b';
 
@@ -68,7 +69,7 @@ function requireLocalPathField(body, name) {
 // to detect the misnesting mistake below (sending these at the top level
 // of the body instead of under "options").
 const KNOWN_OPTION_NAMES = [
-  'onnxEmbed', 'llmSummaries', 'pruneStale', 'tagGen',
+  'embeddingBackend', 'onnxEmbed', 'llmSummaries', 'pruneStale', 'tagGen',
 ];
 
 // jobPolicy (Semidex Lite composition split): which of the four known
@@ -83,6 +84,25 @@ const KNOWN_OPTION_NAMES = [
 export const FULL_JOB_POLICY = Object.freeze({
   allowOnnxEmbed: true, allowLlmSummaries: true, allowTagGen: true, allowPruneStale: true,
 });
+
+// Which dense backends a composition root allows a JOB to request
+// (Phase 5 S5). Distinct from the boolean option policy above because this
+// is an enum, not an on/off: Lite is cloud-only, so it allows
+// 'qdrant-cloud' and rejects the two local-model backends — but it must
+// still allow the option itself, otherwise Lite could not create a
+// collection with the one backend it does support.
+export const FULL_ALLOWED_EMBEDDING_BACKENDS = Object.freeze(['ollama', 'bge-m3-onnx', 'qdrant-cloud']);
+export const LITE_ALLOWED_EMBEDDING_BACKENDS = Object.freeze(['qdrant-cloud']);
+
+// Derived from the policy a composition root already passes, rather than
+// carried as a second parallel parameter every caller would have to thread
+// (and could forget). `allowedEmbeddingBackends` may be stated explicitly
+// on a policy; otherwise it follows allowOnnxEmbed, which is exactly the
+// flag that distinguishes a local-model deployment from a cloud-only one.
+function allowedBackendsFor(jobPolicy) {
+  if (Array.isArray(jobPolicy?.allowedEmbeddingBackends)) return jobPolicy.allowedEmbeddingBackends;
+  return jobPolicy?.allowOnnxEmbed ? FULL_ALLOWED_EMBEDDING_BACKENDS : LITE_ALLOWED_EMBEDDING_BACKENDS;
+}
 
 const POLICY_KEY_BY_OPTION = Object.freeze({
   onnxEmbed: 'allowOnnxEmbed', llmSummaries: 'allowLlmSummaries', tagGen: 'allowTagGen', pruneStale: 'allowPruneStale',
@@ -124,18 +144,76 @@ function parseOptions(body, jobPolicy) {
     );
   }
   requireOptionsAllowedByPolicy(o, jobPolicy);
+  const allowedEmbeddingBackends = allowedBackendsFor(jobPolicy);
   const bool = (name) => {
     const v = o[name];
     if (v === undefined) return undefined;
     if (typeof v !== 'boolean') throw badRequest(`Body field "options.${name}" must be a boolean`);
     return v;
   };
+  const onnxEmbed = bool('onnxEmbed');
+  const embeddingBackend = parseEmbeddingBackend(o, allowedEmbeddingBackends, onnxEmbed);
   return {
-    onnxEmbed: bool('onnxEmbed'),
+    embeddingBackend,
+    onnxEmbed,
     llmSummaries: bool('llmSummaries'),
     pruneStale: bool('pruneStale'),
     tagGen: bool('tagGen'),
   };
+}
+
+// `embeddingBackend` names the dense provider a NEW collection is created
+// with (Phase 5 S5). `onnxEmbed` is the deprecated boolean it replaces —
+// still accepted, and still meaningful, so existing callers and scripts
+// keep working:
+//
+//   - embeddingBackend given          -> used as-is; onnxEmbed must agree
+//   - only onnxEmbed: true            -> 'bge-m3-onnx'
+//   - only onnxEmbed: false           -> undefined (deployment default),
+//                                        NOT 'ollama' — false historically
+//                                        meant "don't force ONNX", never
+//                                        "force Ollama", and turning it
+//                                        into an explicit backend would
+//                                        silently override a cloud
+//                                        deployment's own configuration.
+//   - neither                         -> undefined (deployment default)
+//
+// A contradictory pair is rejected loudly rather than picking a winner:
+// silently honouring one of two conflicting instructions is exactly the
+// class of bug this whole option exists to fix.
+function parseEmbeddingBackend(o, allowedEmbeddingBackends, onnxEmbed) {
+  const raw = o.embeddingBackend;
+  if (raw === undefined) {
+    return onnxEmbed === true ? 'bge-m3-onnx' : undefined;
+  }
+  if (typeof raw !== 'string') {
+    throw badRequest('Body field "options.embeddingBackend" must be a string');
+  }
+  if (!SELECTABLE_DENSE_PROVIDERS.includes(raw)) {
+    throw badRequest(
+      `Body field "options.embeddingBackend" must be one of ${SELECTABLE_DENSE_PROVIDERS.map((b) => `"${b}"`).join(', ')}`,
+    );
+  }
+  if (!allowedEmbeddingBackends.includes(raw)) {
+    throw new HttpError(
+      400, 'not_available_in_lite',
+      `Embedding backend "${raw}" is not available in this deployment. Available: ${allowedEmbeddingBackends.map((b) => `"${b}"`).join(', ')}.`,
+    );
+  }
+  if (onnxEmbed !== undefined) {
+    const impliedByFlag = onnxEmbed ? 'bge-m3-onnx' : null;
+    if (impliedByFlag !== null && impliedByFlag !== raw) {
+      throw badRequest(
+        `Body fields "options.embeddingBackend" ("${raw}") and "options.onnxEmbed" (true) contradict each other — send only "embeddingBackend".`,
+      );
+    }
+    if (onnxEmbed === false && raw === 'bge-m3-onnx') {
+      throw badRequest(
+        'Body fields "options.embeddingBackend" ("bge-m3-onnx") and "options.onnxEmbed" (false) contradict each other — send only "embeddingBackend".',
+      );
+    }
+  }
+  return raw;
 }
 
 // A known option sent at the top level of the body (instead of nested

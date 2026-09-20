@@ -89,27 +89,41 @@ describe('simplified indexing form — advanced options collapsed (ui-src source
     return [detailsStart, detailsEnd];
   }
 
-  it('collapses prune-stale and generate-tags behind an "Advanced options" disclosure', () => {
+  it('collapses generate-tags behind an "Advanced options" disclosure', () => {
     const js = readUiModuleWithPartial('jobs-view.js', 'full/index-view.html');
     const range = findAdvancedBoxRange(js);
     assert.ok(range, 'the create-collection form must have an Advanced options disclosure');
     const inside = js.slice(range[0], range[1]);
     assert.match(inside, /Advanced options/);
-    assert.match(inside, /id="opt-prune"/, 'prune-stale must be inside the disclosure');
     assert.match(inside, /id="opt-tags"/, 'generate-tags must be inside the disclosure');
   });
 
-  it('keeps ONNX embeddings and LLM summaries visible above the disclosure', () => {
+  it('does not offer prune-stale when CREATING a collection — it is maintenance, not creation (Phase 5 S5)', () => {
+    // "Remove entries whose source file is gone" is meaningless for a
+    // collection that does not exist yet. It lives on the reindex form.
+    const js = readUiModuleWithPartial('jobs-view.js', 'full/index-view.html');
+    assert.ok(!js.includes('id="opt-prune"'), 'prune-stale must not appear in the create-collection form');
+  });
+
+  it('offers a real three-way embedding-backend choice, not a two-state ONNX checkbox (Phase 5 S5)', () => {
+    // The old `<input type="checkbox" id="opt-onnx">` could not express
+    // qdrant-cloud at all, and was silently ignored whenever a deployment
+    // had EMBEDDING_BACKEND configured (DENSE_PROVIDER wins in env.js).
     const js = readUiModuleWithPartial('jobs-view.js', 'full/index-view.html');
     const range = findAdvancedBoxRange(js);
     assert.ok(range);
     const [detailsStart] = range;
-    const onnxIdx = js.indexOf('id="opt-onnx"');
-    const llmIdx = js.indexOf('id="opt-llm-summaries"');
-    for (const [name, idx] of [['opt-onnx', onnxIdx], ['opt-llm-summaries', llmIdx]]) {
-      assert.ok(idx !== -1, `${name} must be present`);
-      assert.ok(idx < detailsStart, `${name} must appear before the Advanced options disclosure, not inside/after it`);
+    const backendIdx = js.indexOf('id="opt-onnx-backend"');
+    assert.ok(backendIdx !== -1, 'the backend selector must be present');
+    assert.ok(backendIdx < detailsStart, 'the backend choice belongs above the Advanced disclosure');
+    assert.ok(!/<input[^>]*id="opt-onnx"[^>]*>/.test(js), 'the two-state ONNX checkbox must be gone');
+    for (const backend of ['bge-m3-onnx', 'ollama', 'qdrant-cloud']) {
+      assert.ok(js.includes(`value="${backend}"`), `the selector must offer ${backend}`);
     }
+    assert.match(js, /Use the configured default/, 'an unmade choice must stay unmade, not default to a guess');
+
+    const llmIdx = js.indexOf('id="opt-llm-summaries"');
+    assert.ok(llmIdx !== -1 && llmIdx < detailsStart, 'summaries stay visible above the disclosure');
   });
 
   it('no longer offers skeleton chunking/skeleton nav checkboxes — skeleton-first indexing is unconditional, not a per-job option', () => {
@@ -118,11 +132,12 @@ describe('simplified indexing form — advanced options collapsed (ui-src source
     assert.ok(!js.includes('id="opt-skel-nav"'));
   });
 
-  it('keeps the prune-stale safety caveat, now scoped inside the disclosure with the checkbox it explains', () => {
+  it('explains that the backend choice only applies to a NEW collection', () => {
+    // An existing collection keeps the backend it was indexed with (the
+    // embedding profile is write-once), so the form must say so rather
+    // than implying the choice applies on every run.
     const js = readUiModuleWithPartial('jobs-view.js', 'full/index-view.html');
-    const range = findAdvancedBoxRange(js);
-    const inside = js.slice(range[0], range[1]);
-    assert.match(inside, /Prune stale should be used only with the full source root/);
+    assert.match(js, /Applies only when creating a new collection/);
   });
 });
 

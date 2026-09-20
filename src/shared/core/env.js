@@ -10,6 +10,25 @@ export function envInt(name, defaultVal, min, max, prefix = '') {
 
 export const VALID_PROVIDER_COMBOS = new Set(['ollama:hashed-tf', 'bge-m3-onnx:bge-m3-onnx', 'qdrant-cloud:qdrant-cloud']);
 
+/**
+ * The dense provider a caller can ASK for, mapped to the sparse provider
+ * that must accompany it. Derived from VALID_PROVIDER_COMBOS above (the
+ * existing source of truth) rather than retyped, so the two can never
+ * disagree: every entry here is, by construction, a combination
+ * assertProviderCombo() already accepts.
+ *
+ * Added for the per-job embedding-backend override (Phase 5 S5) — the
+ * indexing form lets the user pick a backend for a NEW collection, and
+ * admin/jobs/registry.js needs the correct sparse partner for whichever
+ * dense provider was chosen without re-encoding the pairing rules.
+ */
+export const SPARSE_PROVIDER_FOR_DENSE = Object.freeze(
+  Object.fromEntries([...VALID_PROVIDER_COMBOS].map((combo) => combo.split(':'))),
+);
+
+/** The dense providers a job may request, in the order a UI should offer them. */
+export const SELECTABLE_DENSE_PROVIDERS = Object.freeze(['ollama', 'bge-m3-onnx', 'qdrant-cloud']);
+
 export function assertProviderCombo(denseProvider, sparseProvider) {
   if (!VALID_PROVIDER_COMBOS.has(`${denseProvider}:${sparseProvider}`)) {
     throw new Error(

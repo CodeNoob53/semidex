@@ -89,7 +89,13 @@ export async function renderIndexingView(main) {
   const form = $('#index-form');
   renderRootsState();
 
-  $('#opt-prune').addEventListener('change', (e) => {
+  // Phase 5 S5: prune-stale is maintenance semantics, so it no longer
+  // appears in the full edition's CREATE form (it lives on the reindex/
+  // update path, where "remove entries whose source file is gone" is a
+  // meaningful thing to ask for). Lite's form still carries it — it is the
+  // one job option Lite's policy allows — so this stays null-safe rather
+  // than assuming either shape.
+  $('#opt-prune')?.addEventListener('change', (e) => {
     e.target.closest('label').classList.toggle('warn', e.target.checked);
   });
 
@@ -142,6 +148,7 @@ async function startIndexJob() {
   const submit = $('#idx-submit');
   const form = $('#index-form');
 
+  const pruneCheckbox = $('#opt-prune');
   const collection = $('#idx-collection').value.trim();
   const path = currentIndexPathValue();
   if (!collection || !path) {
@@ -158,7 +165,10 @@ async function startIndexJob() {
   const payload = {
     collection,
     path,
-    options: { ...(localOptions ?? {}), pruneStale: $('#opt-prune').checked },
+    // pruneStale is omitted entirely (not sent as false) when the form has
+    // no such control — the API treats an absent option as "deployment
+    // default", which is the honest shape for a form that never asked.
+    options: { ...(localOptions ?? {}), ...(pruneCheckbox ? { pruneStale: pruneCheckbox.checked } : {}) },
   };
 
   submit.disabled = true;
