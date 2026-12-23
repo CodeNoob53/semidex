@@ -35,6 +35,17 @@ commit.
 - Expanded the English and Ukrainian Lite documentation with the bridge's
   execution boundary, policy model, failure semantics and runnable example.
 
+## Admin UI
+
+The Lite admin UI is built from the shared Semidex admin sources, so this
+release also includes the admin UI changes made since 0.1.9:
+
+- Responsive shell navigation with accessibility improvements.
+- Activity as a first-class route for indexing jobs.
+- Collection views lead with document count and index freshness; storage
+  internals are demoted.
+- Diagnostics are organized around capabilities and use real server data.
+
 ## Compatibility
 
 The new MCP bridge is additive and opt-in. The Semidex server still does not
