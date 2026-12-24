@@ -1,5 +1,5 @@
 node_modules/
-diagnostics/
+/diagnostics/
 .claude/
 .tmp/
 .tmp-gemma-fixtures/
