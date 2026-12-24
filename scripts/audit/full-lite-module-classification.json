@@ -14,7 +14,7 @@
     "mixed": 3,
     "tooling": 62,
     "cloud": 12,
-    "shared": 206,
+    "shared": 210,
     "local": 29
   },
   "modules": [
@@ -2031,7 +2031,8 @@
         "src/core/audit/event.js",
         "src/core/audit/sink.js",
         "src/core/http/http.js",
-        "src/core/http/route-audience.js"
+        "src/core/http/route-audience.js",
+        "src/shared/core/env.js"
       ]
     },
     {
@@ -2151,6 +2152,7 @@
         "src/core/audit/event.js",
         "src/core/audit/sink.js",
         "src/shared/core/doctor-checks.js",
+        "src/shared/core/env.js",
         "src/shared/indexer/progress-event.js"
       ]
     },
@@ -2275,6 +2277,7 @@
         "src/shared/admin/ui-src/shared/capabilities/boot.js",
         "src/shared/admin/ui-src/shared/lifecycle/view.js",
         "src/shared/admin/ui-src/shared/theme.js",
+        "src/shared/admin/ui-src/shell-navigation.js",
         "src/shared/admin/ui-src/sidebar-resize.js",
         "src/shared/admin/ui-src/sidebar.js",
         "src/shared/admin/ui-src/topbar.js"
@@ -2302,6 +2305,21 @@
       "directDependencies": []
     },
     {
+      "path": "src/shared/admin/ui-src/features/activity/view.js",
+      "declaredCategory": "shared",
+      "category": "shared",
+      "compositionEdition": null,
+      "fullReachable": true,
+      "liteReachable": true,
+      "directDependencies": [
+        "src/shared/admin/ui-src/operation-render.js",
+        "src/shared/admin/ui-src/operation-store.js",
+        "src/shared/admin/ui-src/shared/api/client.js",
+        "src/shared/admin/ui-src/shared/lifecycle/view.js",
+        "src/shared/admin/ui-src/shared/ui/states.js"
+      ]
+    },
+    {
       "path": "src/shared/admin/ui-src/features/collection-home/view.js",
       "declaredCategory": "shared",
       "category": "shared",
@@ -2313,11 +2331,27 @@
         "src/shared/admin/ui-src/shared/api/client.js",
         "src/shared/admin/ui-src/shared/api/contracts/collection-detail.js",
         "src/shared/admin/ui-src/shared/lifecycle/view.js",
+        "src/shared/admin/ui-src/shared/ui/freshness.js",
         "src/shared/admin/ui-src/shared/ui/live-region.js",
         "src/shared/admin/ui-src/shared/ui/states.js",
         "src/shared/admin/ui-src/shared/ui/status-badge.js",
         "src/shared/admin/ui-src/sidebar.js",
         "src/shared/admin/ui-src/state.js"
+      ]
+    },
+    {
+      "path": "src/shared/admin/ui-src/features/diagnostics/view.js",
+      "declaredCategory": "shared",
+      "category": "shared",
+      "compositionEdition": null,
+      "fullReachable": true,
+      "liteReachable": true,
+      "directDependencies": [
+        "src/shared/admin/ui-src/shared/api/client.js",
+        "src/shared/admin/ui-src/shared/lifecycle/view.js",
+        "src/shared/admin/ui-src/shared/status/store.js",
+        "src/shared/admin/ui-src/shared/ui/live-region.js",
+        "src/shared/admin/ui-src/shared/ui/status-badge.js"
       ]
     },
     {
@@ -2335,6 +2369,7 @@
         "src/shared/admin/ui-src/shared/capabilities/boot.js",
         "src/shared/admin/ui-src/shared/lifecycle/view.js",
         "src/shared/admin/ui-src/shared/status/store.js",
+        "src/shared/admin/ui-src/shared/ui/freshness.js",
         "src/shared/admin/ui-src/shared/ui/live-region.js",
         "src/shared/admin/ui-src/shared/ui/states.js",
         "src/shared/admin/ui-src/shared/ui/status-badge.js",
@@ -2468,7 +2503,9 @@
       "liteReachable": true,
       "directDependencies": [
         "src/shared/admin/ui-src/dom.js",
+        "src/shared/admin/ui-src/features/activity/view.js",
         "src/shared/admin/ui-src/features/collection-home/view.js",
+        "src/shared/admin/ui-src/features/diagnostics/view.js",
         "src/shared/admin/ui-src/features/overview/view.js",
         "src/shared/admin/ui-src/features/reader/view.js",
         "src/shared/admin/ui-src/global-settings-view.js",
@@ -2649,6 +2686,15 @@
       "directDependencies": []
     },
     {
+      "path": "src/shared/admin/ui-src/shared/ui/freshness.js",
+      "declaredCategory": "shared",
+      "category": "shared",
+      "compositionEdition": null,
+      "fullReachable": true,
+      "liteReachable": true,
+      "directDependencies": []
+    },
+    {
       "path": "src/shared/admin/ui-src/shared/ui/live-region.js",
       "declaredCategory": "shared",
       "category": "shared",
@@ -2679,6 +2725,15 @@
     },
     {
       "path": "src/shared/admin/ui-src/shared/ui/table.js",
+      "declaredCategory": "shared",
+      "category": "shared",
+      "compositionEdition": null,
+      "fullReachable": true,
+      "liteReachable": true,
+      "directDependencies": []
+    },
+    {
+      "path": "src/shared/admin/ui-src/shell-navigation.js",
       "declaredCategory": "shared",
       "category": "shared",
       "compositionEdition": null,
